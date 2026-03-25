@@ -1,0 +1,182 @@
+# Prometheus Alert Rules for AI Log Analyzer
+# Deploy to: /etc/prometheus/rules/ai_analyzer_rules.yml
+
+groups:
+  - name: ai_analyzer.service
+    rules:
+      # Service down for more than 2 minutes
+      - alert: AIAnalyzerDown
+        expr: up{job="ai-analyzer"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "AI Log Analyzer is down"
+          description: "The AI Log Analyzer service has been unreachable for more than 2 minutes."
+          runbook_url: "https://wiki.internal/runbooks/ai-analyzer-down"
+
+      # High error rate on analysis requests
+      - alert: AIAnalyzerHighErrorRate
+        expr: |
+          sum(rate(ai_analyzer_analysis_requests_total{status="error"}[5m]))
+          /
+          sum(rate(ai_analyzer_analysis_requests_total[5m]))
+          > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "AI Analyzer high error rate ({{ $value | humanizePercentage }})"
+          description: "More than 10% of analysis requests are failing over the last 5 minutes."
+
+  - name: ai_analyzer.performance
+    rules:
+      # Tier 1 latency exceeds 50ms (p95) — should be <10ms
+      - alert: AIAnalyzerTier1LatencyHigh
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(ai_analyzer_analysis_duration_seconds_bucket{tier="tier1"}[5m])) by (le)
+          ) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Tier 1 analysis latency is high (p95: {{ $value | humanizeDuration }})"
+          description: "Tier 1 pattern matching p95 latency exceeds 50ms. Target is <10ms."
+
+      # Tier 2 latency exceeds 10s (p95) — should be <5s
+      - alert: AIAnalyzerTier2LatencyHigh
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(ai_analyzer_analysis_duration_seconds_bucket{tier="tier2"}[5m])) by (le)
+          ) > 10
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Tier 2 analysis latency is high (p95: {{ $value | humanizeDuration }})"
+          description: "Tier 2 RAG+LLM p95 latency exceeds 10s. Ollama may be overloaded."
+
+      # LLM response time exceeds 30s
+      - alert: AIAnalyzerLLMSlow
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(ai_analyzer_llm_duration_seconds_bucket[5m])) by (le)
+          ) > 30
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "LLM response time is very high (p95: {{ $value | humanizeDuration }})"
+          description: "Ollama LLM responses are taking >30s at p95. Check GPU/CPU resources."
+
+  - name: ai_analyzer.llm
+    rules:
+      # LLM circuit breaker is open
+      - alert: AIAnalyzerLLMCircuitOpen
+        expr: ai_analyzer_circuit_breaker_state{component="ollama"} == 2
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "LLM circuit breaker is OPEN"
+          description: "The Ollama circuit breaker has tripped. All Tier 2 analyses will fallback. Check Ollama health."
+
+      # LLM error rate high
+      - alert: AIAnalyzerLLMHighErrorRate
+        expr: |
+          sum(rate(ai_analyzer_llm_requests_total{status="error"}[5m]))
+          /
+          sum(rate(ai_analyzer_llm_requests_total[5m]))
+          > 0.2
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "LLM error rate is {{ $value | humanizePercentage }}"
+          description: "More than 20% of LLM requests are failing. Circuit breaker may trip soon."
+
+  - name: ai_analyzer.alerting
+    rules:
+      # Alert delivery failures
+      - alert: AIAnalyzerAlertDeliveryFailures
+        expr: |
+          sum(increase(ai_analyzer_alert_failures_total[15m])) > 5
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Alert delivery failures detected"
+          description: "{{ $value }} alert delivery failures in the last 15 minutes."
+
+      # Too many alerts being generated (storm detection)
+      - alert: AIAnalyzerAlertStorm
+        expr: |
+          sum(rate(ai_analyzer_alerts_sent_total[5m])) * 60 > 20
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Possible alert storm ({{ $value | humanize }}/min)"
+          description: "More than 20 alerts per minute are being sent. Check for cascading failures."
+
+  - name: ai_analyzer.resources
+    rules:
+      # High memory usage
+      - alert: AIAnalyzerHighMemory
+        expr: |
+          process_resident_memory_bytes{job="ai-analyzer"} > 1.8e9
+        for: 10m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "AI Analyzer memory usage is high ({{ $value | humanize1024 }}B)"
+          description: "Memory usage exceeds 1.8GB (limit is 2GB). Risk of OOM."
+
+      # Vector DB growing too large
+      - alert: AIAnalyzerVectorDBLarge
+        expr: ai_analyzer_vector_db_entries > 100000
+        for: 1h
+        labels:
+          severity: info
+          team: platform
+        annotations:
+          summary: "Vector DB has {{ $value | humanize }} entries"
+          description: "Consider pruning old entries to maintain search performance."
+
+  - name: ai_analyzer.self_learning
+    rules:
+      # Pattern hit rate dropping (system not learning effectively)
+      - alert: AIAnalyzerLowPatternHitRate
+        expr: ai_analyzer_pattern_hit_rate < 0.1
+        for: 1h
+        labels:
+          severity: info
+          team: platform
+        annotations:
+          summary: "Pattern hit rate is low ({{ $value | humanizePercentage }})"
+          description: "Less than 10% of logs are matching Tier 1 patterns. The system may need more pattern training."
+
+      # Pattern count not growing (learning stalled)
+      - alert: AIAnalyzerLearningStopped
+        expr: |
+          increase(ai_analyzer_patterns_learned_total[24h]) == 0
+          and
+          ai_analyzer_analysis_requests_total > 100
+        for: 24h
+        labels:
+          severity: info
+          team: platform
+        annotations:
+          summary: "No new patterns learned in 24h"
+          description: "The self-learning system hasn't extracted any new patterns despite processing logs."

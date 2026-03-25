@@ -1,0 +1,59 @@
+# =============================================================================
+# AI Observability Platform - Python Dependencies (Pinned Versions)
+# =============================================================================
+
+# Web framework
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+uvloop==0.21.0
+pydantic==2.10.4
+pydantic-settings==2.7.1
+
+# Async HTTP client
+httpx==0.28.1
+
+# Elasticsearch
+elasticsearch[async]==8.17.0
+
+# Vector database
+qdrant-client==1.13.2
+
+# Embeddings
+sentence-transformers==3.3.1
+torch==2.5.1
+transformers==4.47.1
+
+# Prometheus metrics
+prometheus-client==0.21.1
+prometheus-fastapi-instrumentator==7.0.2
+
+# Configuration
+pyyaml==6.0.2
+
+# GitLab integration
+python-gitlab==5.1.0
+
+# Structured logging
+python-json-logger==3.2.1
+
+# Rate limiting
+slowapi==0.1.9
+
+# Utilities
+tenacity==9.0.0
+cachetools==5.5.1
+
+# Security
+bleach==6.2.0
+
+# Testing
+pytest==8.3.4
+pytest-asyncio==0.25.0
+pytest-cov==6.0.0
+httpx>=0.28.1
+
+# Type checking
+mypy==1.14.1
+
+# Linting
+ruff==0.8.6

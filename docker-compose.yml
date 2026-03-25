@@ -1,0 +1,227 @@
+# =============================================================================
+# AI Observability Platform - Docker Compose
+# =============================================================================
+# Integrates with existing ELK stack, Prometheus, Grafana, and Vault
+#
+# Usage:
+#   docker compose up -d
+#   docker compose logs -f ai-analyzer
+#
+# Prerequisites:
+#   - Existing Docker network 'monitoring_net' (ELK/Prometheus stack)
+#   - Ollama model pulled: ollama pull llama3.1:8b
+# =============================================================================
+
+services:
+  # ---------------------------------------------------------------------------
+  # Qdrant Vector Database
+  # ---------------------------------------------------------------------------
+  qdrant:
+    image: qdrant/qdrant:v1.12.4
+    container_name: ai-qdrant
+    restart: unless-stopped
+    ports:
+      - "6333:6333"   # REST API
+      - "6334:6334"   # gRPC
+    volumes:
+      - qdrant_data:/qdrant/storage
+      - qdrant_snapshots:/qdrant/snapshots
+    environment:
+      - QDRANT__SERVICE__GRPC_PORT=6334
+      - QDRANT__SERVICE__HTTP_PORT=6333
+      - QDRANT__LOG_LEVEL=INFO
+      - QDRANT__STORAGE__PERFORMANCE__OPTIMIZERS_THREADS=2
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.0"
+        reservations:
+          memory: 512M
+          cpus: "0.5"
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:6333/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+    networks:
+      - ai_internal
+      - monitoring_net
+    labels:
+      - "prometheus.io/scrape=true"
+      - "prometheus.io/port=6333"
+      - "prometheus.io/path=/metrics"
+
+  # ---------------------------------------------------------------------------
+  # Ollama LLM Service
+  # ---------------------------------------------------------------------------
+  ollama:
+    image: ollama/ollama:0.5.4
+    container_name: ai-ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    environment:
+      - OLLAMA_HOST=0.0.0.0
+      - OLLAMA_NUM_PARALLEL=2
+      - OLLAMA_MAX_LOADED_MODELS=1
+      - OLLAMA_KEEP_ALIVE=10m
+      # Uncomment for NVIDIA GPU support
+      # - NVIDIA_VISIBLE_DEVICES=all
+    deploy:
+      resources:
+        limits:
+          memory: 6G
+          cpus: "4.0"
+        reservations:
+          memory: 4G
+          cpus: "2.0"
+      # Uncomment for GPU support
+      # resources:
+      #   reservations:
+      #     devices:
+      #       - driver: nvidia
+      #         count: 1
+      #         capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 30s
+    networks:
+      - ai_internal
+    labels:
+      - "prometheus.io/scrape=false"
+
+  # ---------------------------------------------------------------------------
+  # Ollama Model Loader (init container - pulls model on first run)
+  # ---------------------------------------------------------------------------
+  ollama-init:
+    image: ollama/ollama:0.5.4
+    container_name: ai-ollama-init
+    restart: "no"
+    depends_on:
+      ollama:
+        condition: service_healthy
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        echo "Checking if model llama3.1:8b is available..."
+        if ! ollama list 2>/dev/null | grep -q "llama3.1:8b"; then
+          echo "Pulling llama3.1:8b model (this may take a while)..."
+          ollama pull llama3.1:8b
+          echo "Model pulled successfully."
+        else
+          echo "Model llama3.1:8b already available."
+        fi
+    environment:
+      - OLLAMA_HOST=ollama:11434
+    networks:
+      - ai_internal
+
+  # ---------------------------------------------------------------------------
+  # AI Log Analyzer Service
+  # ---------------------------------------------------------------------------
+  ai-analyzer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        - PYTHON_VERSION=3.12
+    container_name: ai-analyzer
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./config:/app/config:ro
+      - analyzer_data:/app/data
+      - analyzer_cache:/app/cache
+    environment:
+      # Service configuration
+      - CONFIG_PATH=/app/config/config.yaml
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      # Elasticsearch credentials (from Vault or .env)
+      - ES_USERNAME=${ES_USERNAME:-elastic}
+      - ES_PASSWORD=${ES_PASSWORD:-changeme}
+      - ES_HOSTS=${ES_HOSTS:-http://elasticsearch:9200}
+      # Qdrant
+      - QDRANT_HOST=${QDRANT_HOST:-qdrant}
+      - QDRANT_PORT=${QDRANT_PORT:-6333}
+      # Ollama
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434}
+      # Alerting integrations
+      - GRAFANA_API_TOKEN=${GRAFANA_API_TOKEN:-}
+      - GRAFANA_WEBHOOK_URL=${GRAFANA_WEBHOOK_URL:-http://grafana:3000/api/annotations}
+      - GITLAB_API_TOKEN=${GITLAB_API_TOKEN:-}
+      - GITLAB_URL=${GITLAB_URL:-http://gitlab:8080}
+      # Vault integration (optional)
+      - VAULT_ADDR=${VAULT_ADDR:-}
+      - VAULT_TOKEN=${VAULT_TOKEN:-}
+      # Model cache directory
+      - TRANSFORMERS_CACHE=/app/cache
+      - SENTENCE_TRANSFORMERS_HOME=/app/cache
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: "2.0"
+        reservations:
+          memory: 1G
+          cpus: "1.0"
+    depends_on:
+      qdrant:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; r = httpx.get('http://localhost:8000/health'); r.raise_for_status()"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 60s
+    networks:
+      - ai_internal
+      - monitoring_net
+    labels:
+      - "prometheus.io/scrape=true"
+      - "prometheus.io/port=8000"
+      - "prometheus.io/path=/metrics"
+
+# =============================================================================
+# Volumes
+# =============================================================================
+volumes:
+  qdrant_data:
+    driver: local
+    name: ai_qdrant_data
+  qdrant_snapshots:
+    driver: local
+    name: ai_qdrant_snapshots
+  ollama_data:
+    driver: local
+    name: ai_ollama_data
+  analyzer_data:
+    driver: local
+    name: ai_analyzer_data
+  analyzer_cache:
+    driver: local
+    name: ai_analyzer_cache
+
+# =============================================================================
+# Networks
+# =============================================================================
+networks:
+  ai_internal:
+    driver: bridge
+    name: ai_internal
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+  # Connect to existing monitoring network (ELK, Prometheus, Grafana)
+  monitoring_net:
+    external: true
+    name: monitoring_net

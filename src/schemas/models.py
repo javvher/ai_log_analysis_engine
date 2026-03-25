@@ -1,0 +1,302 @@
+"""
+Pydantic models (schemas) for data validation across the AI Analyzer.
+
+All data structures used for API requests/responses, internal communication,
+and storage are defined here for type safety and validation.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from enum import Enum
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+# =============================================================================
+# Enums
+# =============================================================================
+class Severity(str, Enum):
+    """Alert/finding severity levels."""
+    CRITICAL = "critical"
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+    INFO = "info"
+
+
+class AnalysisTier(str, Enum):
+    """Analysis tier indicator."""
+    TIER1_PATTERN = "tier1_pattern"
+    TIER2_RAG_LLM = "tier2_rag_llm"
+
+
+class AnalysisStatus(str, Enum):
+    """Analysis result status."""
+    SUCCESS = "success"
+    PARTIAL = "partial"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+
+
+class AlertChannel(str, Enum):
+    """Alert delivery channels."""
+    GRAFANA = "grafana"
+    GITLAB = "gitlab"
+    ELASTICSEARCH = "elasticsearch"
+
+
+class CircuitState(str, Enum):
+    """Circuit breaker states."""
+    CLOSED = "closed"
+    OPEN = "open"
+    HALF_OPEN = "half_open"
+
+
+class ScanType(str, Enum):
+    """Security scan types."""
+    TRIVY = "trivy"
+    OWASP_ZAP = "owasp_zap"
+    SONARQUBE = "sonarqube"
+
+
+# =============================================================================
+# Log Models
+# =============================================================================
+class LogEntry(BaseModel):
+    """A single log entry from Elasticsearch."""
+    id: str = Field(default="", description="Elasticsearch document ID")
+    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    message: str = Field(..., description="Log message content")
+    level: str = Field(default="INFO", description="Log level")
+    source: str = Field(default="unknown", description="Log source/index")
+    pipeline_id: str | None = Field(default=None, description="GitLab pipeline ID")
+    job_name: str | None = Field(default=None, description="CI job name")
+    stage: str | None = Field(default=None, description="CI pipeline stage")
+    runner_id: str | None = Field(default=None, description="GitLab runner ID")
+    project: str | None = Field(default=None, description="GitLab project path")
+    container_id: str | None = Field(default=None, description="Docker container ID")
+    container_name: str | None = Field(default=None, description="Docker container name")
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    class Config:
+        json_encoders = {datetime: lambda v: v.isoformat()}
+
+
+class LogBatch(BaseModel):
+    """A batch of log entries for processing."""
+    entries: list[LogEntry]
+    index_pattern: str = Field(default="*")
+    batch_id: str = Field(default="")
+
+
+# =============================================================================
+# Analysis Models
+# =============================================================================
+class PatternMatch(BaseModel):
+    """Result from Tier 1 pattern matching."""
+    pattern_name: str
+    category: str
+    root_cause: str
+    solution: str
+    prevention: str
+    confidence: float = Field(ge=0.0, le=1.0)
+    severity: Severity
+    estimated_fix_time: str = ""
+    tags: list[str] = Field(default_factory=list)
+    matched_text: str = ""
+
+
+class SimilarCase(BaseModel):
+    """A similar historical case from vector search."""
+    id: str
+    score: float = Field(ge=0.0, le=1.0, description="Similarity score")
+    root_cause: str
+    solution: str
+    severity: str
+    timestamp: datetime | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class LLMResponse(BaseModel):
+    """Parsed response from Ollama LLM."""
+    root_cause: str
+    solution: str
+    prevention: str = ""
+    confidence: float = Field(ge=0.0, le=1.0)
+    severity: Severity = Severity.MEDIUM
+    category: str = ""
+    estimated_fix_time: str = ""
+    related_components: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    raw_response: str = Field(default="", exclude=True)
+
+
+class AnalysisResult(BaseModel):
+    """Complete analysis result combining all tiers."""
+    id: str = Field(default="", description="Unique analysis ID")
+    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    tier: AnalysisTier
+    status: AnalysisStatus
+    log_entry: LogEntry
+    root_cause: str
+    solution: str
+    prevention: str = ""
+    confidence: float = Field(ge=0.0, le=1.0)
+    severity: Severity
+    category: str = ""
+    estimated_fix_time: str = ""
+    tags: list[str] = Field(default_factory=list)
+    similar_cases: list[SimilarCase] = Field(default_factory=list)
+    pattern_name: str | None = None
+    processing_time_ms: float = 0.0
+    related_components: list[str] = Field(default_factory=list)
+
+    class Config:
+        json_encoders = {datetime: lambda v: v.isoformat()}
+
+
+# =============================================================================
+# Alert Models
+# =============================================================================
+class Alert(BaseModel):
+    """An alert generated from analysis."""
+    id: str = Field(default="")
+    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    severity: Severity
+    title: str
+    description: str
+    root_cause: str
+    solution: str
+    prevention: str = ""
+    source: str = "ai-analyzer"
+    analysis_id: str = ""
+    pipeline_id: str | None = None
+    project: str | None = None
+    job_name: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    channels_sent: list[AlertChannel] = Field(default_factory=list)
+    deduplicated: bool = False
+    fingerprint: str = Field(default="", description="Dedup fingerprint hash")
+
+    class Config:
+        json_encoders = {datetime: lambda v: v.isoformat()}
+
+
+# =============================================================================
+# Security Models
+# =============================================================================
+class Vulnerability(BaseModel):
+    """A single vulnerability finding."""
+    id: str = ""
+    cve_id: str | None = None
+    title: str
+    severity: Severity
+    description: str = ""
+    package_name: str = ""
+    installed_version: str = ""
+    fixed_version: str = ""
+    scan_type: ScanType
+    target: str = ""
+    url: str = ""
+    cvss_score: float | None = None
+
+
+class SecurityScanResult(BaseModel):
+    """Results from a security scan."""
+    scan_type: ScanType
+    target: str
+    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    vulnerabilities: list[Vulnerability] = Field(default_factory=list)
+    summary: dict[str, int] = Field(default_factory=dict)
+    quality_gate_passed: bool | None = None
+    raw_report: dict[str, Any] | None = Field(default=None, exclude=True)
+
+
+class SecurityAnalysisResult(BaseModel):
+    """Analysis result for security scans."""
+    scan_type: ScanType
+    risk_level: Severity
+    summary: str
+    total_findings: dict[str, int]
+    priority_actions: list[dict[str, Any]]
+    recommendations: list[str]
+    compliance_notes: str = ""
+    llm_analysis: str = ""
+
+
+# =============================================================================
+# API Request/Response Models
+# =============================================================================
+class AnalyzeRequest(BaseModel):
+    """API request to analyze a log entry."""
+    log_content: str = Field(..., min_length=1, max_length=1048576)
+    stage: str = Field(default="unknown")
+    job_name: str = Field(default="unknown")
+    pipeline_id: str | None = None
+    project: str | None = None
+    force_tier2: bool = Field(default=False, description="Force LLM analysis")
+    skip_alert: bool = Field(default=False, description="Skip alert generation")
+
+
+class AnalyzeResponse(BaseModel):
+    """API response with analysis results."""
+    analysis_id: str
+    tier: AnalysisTier
+    status: AnalysisStatus
+    root_cause: str
+    solution: str
+    prevention: str
+    confidence: float
+    severity: Severity
+    processing_time_ms: float
+    similar_cases_count: int = 0
+    pattern_name: str | None = None
+    alert_sent: bool = False
+
+
+class SecurityAnalyzeRequest(BaseModel):
+    """API request for security scan analysis."""
+    scan_type: ScanType
+    report_content: str = Field(..., min_length=1)
+    target: str = Field(default="unknown")
+    format: str = Field(default="json", pattern="^(json|html|xml)$")
+
+
+class HealthResponse(BaseModel):
+    """Health check response."""
+    status: str = "healthy"
+    version: str = "1.0.0"
+    components: dict[str, str] = Field(default_factory=dict)
+    uptime_seconds: float = 0.0
+
+
+class StatsResponse(BaseModel):
+    """Service statistics response."""
+    total_analyses: int = 0
+    tier1_analyses: int = 0
+    tier2_analyses: int = 0
+    pattern_hit_rate: float = 0.0
+    total_patterns: int = 0
+    patterns_learned: int = 0
+    total_alerts: int = 0
+    vector_db_size: int = 0
+    uptime_seconds: float = 0.0
+
+
+# =============================================================================
+# Vector DB Models
+# =============================================================================
+class VectorEntry(BaseModel):
+    """A vector entry for storage in Qdrant."""
+    id: str
+    vector: list[float]
+    payload: dict[str, Any]
+
+
+class VectorSearchResult(BaseModel):
+    """Result from a vector similarity search."""
+    id: str
+    score: float
+    payload: dict[str, Any]

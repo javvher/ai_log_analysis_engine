@@ -1,0 +1,384 @@
+# =============================================================================
+# AI Observability Platform - Known Error Patterns
+# =============================================================================
+# Structure:
+#   category_name:
+#     - name: unique_identifier
+#       pattern: 'regex_pattern'          # Python regex
+#       root_cause: 'explanation'
+#       solution: 'step-by-step fix'
+#       prevention: 'how to avoid'
+#       confidence: 0.95                  # 0.0-1.0
+#       severity: critical|high|medium|low
+#       estimated_fix_time: 'time estimate'
+#       tags: [list, of, tags]
+# =============================================================================
+
+gitlab_ci:
+  - name: maven_dependency_timeout
+    pattern: 'Could not transfer artifact .+ from/to .+: (?:Transfer failed|Connect(?:ion)? timed? ?out|Read timed out)'
+    root_cause: "Maven repository is unreachable or slow. Common causes: network issues, repository mirror downtime, DNS resolution failure, or proxy misconfiguration."
+    solution: |
+      1. Check network connectivity to Maven repository
+      2. Verify proxy settings in settings.xml and CI variables
+      3. Try switching to a mirror repository (e.g., Maven Central fallback)
+      4. Increase Maven timeout: -Dmaven.wagon.http.connectionTimeout=60000
+      5. Check if Nexus/Artifactory proxy is healthy
+      6. Retry the pipeline
+    prevention: |
+      - Configure multiple repository mirrors in settings.xml
+      - Set up a local Nexus/Artifactory proxy cache
+      - Add retry logic in .gitlab-ci.yml: retry: { max: 2, when: runner_system_failure }
+      - Monitor repository availability
+    confidence: 0.95
+    severity: medium
+    estimated_fix_time: "5-15 minutes"
+    tags: [maven, dependency, network, timeout]
+
+  - name: maven_dependency_not_found
+    pattern: 'Could not find artifact ([^\s]+) in .+'
+    root_cause: "Requested Maven artifact does not exist in any configured repository. Possible version typo, unpublished artifact, or incorrect group/artifact ID."
+    solution: |
+      1. Verify the artifact coordinates (groupId:artifactId:version) in pom.xml
+      2. Search Maven Central: https://search.maven.org/
+      3. Check if the artifact is in a private repo and credentials are configured
+      4. Verify the version exists (check for typos)
+      5. Run: mvn dependency:resolve -Dartifact=groupId:artifactId:version
+    prevention: |
+      - Use dependabot or renovate for version management
+      - Pin dependency versions explicitly
+      - Run dependency resolution in a CI check stage
+    confidence: 0.93
+    severity: high
+    estimated_fix_time: "5-30 minutes"
+    tags: [maven, dependency, not_found]
+
+  - name: pipeline_timeout
+    pattern: 'ERROR: Job failed: execution took longer than \d+[hms]+ timeout'
+    root_cause: "CI job exceeded the configured timeout. Usually caused by: hung process, infinite loop, resource starvation, or undersized runner."
+    solution: |
+      1. Review job logs to identify where it stalled
+      2. Increase job timeout in .gitlab-ci.yml if legitimate: timeout: 2h
+      3. Check for infinite loops or hung processes
+      4. Optimize build steps (parallel builds, caching)
+      5. Check runner resources (CPU, memory, disk)
+    prevention: |
+      - Set appropriate timeouts per job type
+      - Add health checks within long-running jobs
+      - Use caching aggressively (Maven: .m2/repository, npm: node_modules)
+      - Split large jobs into parallel stages
+    confidence: 0.92
+    severity: high
+    estimated_fix_time: "10-60 minutes"
+    tags: [pipeline, timeout, performance]
+
+  - name: runner_system_failure
+    pattern: 'ERROR: Job failed \\(system failure\\): .+'
+    root_cause: "GitLab Runner infrastructure failure. Docker daemon crash, host resource exhaustion, or runner connectivity issue."
+    solution: |
+      1. Check runner host: systemctl status gitlab-runner docker
+      2. Verify disk space: df -h (Docker overlay2 fills up fast)
+      3. Check memory: free -h
+      4. Review Docker daemon logs: journalctl -u docker
+      5. Restart runner if needed: systemctl restart gitlab-runner
+      6. Retry the pipeline
+    prevention: |
+      - Monitor runner host resources with Prometheus node_exporter
+      - Set up automatic Docker cleanup: docker system prune cron job
+      - Configure runner autoscaling if available
+      - Set max_builds per runner to prevent resource exhaustion
+    confidence: 0.90
+    severity: critical
+    estimated_fix_time: "5-30 minutes"
+    tags: [runner, infrastructure, system_failure]
+
+  - name: script_failure_exit_code
+    pattern: 'ERROR: Job failed: exit code (\\d+)'
+    root_cause: "A command in the CI script exited with a non-zero status code. The specific exit code can indicate the type of failure."
+    solution: |
+      1. Check the exit code: 1=general error, 2=misuse, 126=permission, 127=not found, 137=OOM killed
+      2. Review the last command executed before the error
+      3. For exit code 137: increase memory limits
+      4. For exit code 127: ensure required tools are installed
+      5. For exit code 126: check file permissions (chmod +x)
+    prevention: |
+      - Use 'set -euo pipefail' in scripts for better error detection
+      - Add error handling in CI scripts
+      - Validate environment before running critical commands
+    confidence: 0.85
+    severity: medium
+    estimated_fix_time: "5-60 minutes"
+    tags: [script, exit_code, general]
+
+docker:
+  - name: buildkit_cache_corruption
+    pattern: '(?:failed to compute cache key|failed to solve with frontend|error from sender|failed to solve|rpc error: code = Unknown desc = failed to compute cache key)'
+    root_cause: "Docker BuildKit cache is corrupted. This happens when a build is interrupted mid-layer, disk corruption occurs, or incompatible cache entries exist."
+    solution: |
+      1. Clear BuildKit cache: docker builder prune -af
+      2. If using GitLab CI: clear runner Docker cache
+      3. Rebuild without cache: docker build --no-cache .
+      4. If persistent: rm -rf /var/lib/docker/buildkit
+      5. Restart Docker daemon: systemctl restart docker
+    prevention: |
+      - Use multi-stage builds to reduce cache dependencies
+      - Periodically prune BuildKit cache in CI
+      - Pin base image digests instead of tags
+      - Use .dockerignore to minimize build context
+    confidence: 0.94
+    severity: high
+    estimated_fix_time: "5-15 minutes"
+    tags: [docker, buildkit, cache]
+
+  - name: registry_auth_failure
+    pattern: '(?:unauthorized: authentication required|denied: access forbidden|Error response from daemon: Head .+ unauthorized|401 Unauthorized)'
+    root_cause: "Docker registry authentication failed. Expired credentials, missing login, wrong registry URL, or insufficient permissions."
+    solution: |
+      1. Re-authenticate: docker login <registry-url>
+      2. Check CI variables: CI_REGISTRY_USER, CI_REGISTRY_PASSWORD
+      3. Verify token hasn't expired (GitLab deploy tokens have expiry)
+      4. Check registry permissions for the user/token
+      5. Ensure correct registry URL (include port if non-standard)
+    prevention: |
+      - Use CI_JOB_TOKEN for GitLab registry (auto-refreshed)
+      - Set up credential helper: docker-credential-helpers
+      - Monitor token expiration dates
+      - Use service accounts with appropriate permissions
+    confidence: 0.96
+    severity: high
+    estimated_fix_time: "5-10 minutes"
+    tags: [docker, registry, authentication]
+
+  - name: overlay2_permission_error
+    pattern: '(?:permission denied.*overlay2|failed to create overlay.*permission denied|SELinux.*denied.*overlay|container_t.*denied|Error.*overlay.*mount.*EPERM)'
+    root_cause: "SELinux on Fedora/RHEL is blocking Docker overlay2 filesystem operations. Common when running containers that modify files in volumes or when SELinux context labels are mismatched."
+    solution: |
+      1. Check SELinux denials: ausearch -m avc -ts recent
+      2. Temporary fix: setenforce 0 (NOT for production)
+      3. Add SELinux context to volumes: -v /path:/path:Z (private) or :z (shared)
+      4. Create custom SELinux policy: audit2allow -a -M docker_custom
+      5. Install correct policy: semodule -i docker_custom.pp
+    prevention: |
+      - Always use :Z or :z volume mount suffixes on SELinux systems
+      - Use podman instead of Docker on Fedora (better SELinux integration)
+      - Label Docker data directories: chcon -Rt svirt_sandbox_file_t /var/lib/docker
+      - Test with SELinux enforcing before deploying
+    confidence: 0.93
+    severity: high
+    estimated_fix_time: "15-45 minutes"
+    tags: [docker, selinux, permissions, fedora]
+
+  - name: docker_oom_killed
+    pattern: '(?:OOMKilled.*true|out of memory|Cannot allocate memory|container killed by OOM|exit code: 137|Killed\s*$)'
+    root_cause: "Container exceeded its memory limit and was killed by the OOM killer. The process inside the container tried to allocate more memory than allowed."
+    solution: |
+      1. Increase container memory limit in docker-compose.yml or deploy config
+      2. Profile application memory usage: docker stats
+      3. For Java: set -XX:MaxRAMPercentage=75.0 and -XX:+UseContainerSupport
+      4. For Node.js: set --max-old-space-size appropriately
+      5. Check for memory leaks in application code
+    prevention: |
+      - Set appropriate memory limits based on profiling
+      - Use memory-efficient base images (alpine)
+      - Implement application-level memory monitoring
+      - Add memory alerts before OOM threshold
+    confidence: 0.94
+    severity: critical
+    estimated_fix_time: "15-60 minutes"
+    tags: [docker, oom, memory, resources]
+
+  - name: docker_image_pull_failure
+    pattern: '(?:Error response from daemon.*manifest.*not found|pull access denied|image .+ not found|repository does not exist|ErrImagePull|ImagePullBackOff)'
+    root_cause: "Docker cannot pull the specified image. Wrong image name/tag, registry is down, or network issue."
+    solution: |
+      1. Verify image name and tag exist in the registry
+      2. Check registry connectivity: curl -I <registry-url>/v2/
+      3. Ensure you're logged in: docker login <registry>
+      4. Try pulling with full path including registry hostname
+      5. Check DNS resolution of registry hostname
+    prevention: |
+      - Pin images to specific digests or tags (not 'latest')
+      - Cache base images on runner hosts
+      - Set up a pull-through registry cache
+      - Verify image exists before deployment in CI
+    confidence: 0.92
+    severity: high
+    estimated_fix_time: "5-15 minutes"
+    tags: [docker, pull, registry, network]
+
+security:
+  - name: trivy_scan_timeout
+    pattern: '(?:trivy.*timeout|timed out waiting for trivy|FATAL.*context deadline exceeded.*trivy|vulnerability database.*timeout)'
+    root_cause: "Trivy vulnerability scan timed out. Usually caused by slow network when downloading vulnerability database, very large image, or insufficient resources."
+    solution: |
+      1. Increase Trivy timeout: trivy image --timeout 30m
+      2. Pre-download vulnerability DB: trivy image --download-db-only
+      3. Use a local Trivy server: trivy server
+      4. Cache the DB in CI: cache .trivy/ directory
+      5. Skip OS packages if only checking app deps: --vuln-type library
+    prevention: |
+      - Run Trivy in server mode as a persistent service
+      - Cache vulnerability DB in CI artifacts
+      - Schedule DB updates separately from scans
+      - Use smaller base images to reduce scan scope
+    confidence: 0.91
+    severity: medium
+    estimated_fix_time: "5-15 minutes"
+    tags: [trivy, security, timeout, scanning]
+
+  - name: critical_cve_detected
+    pattern: '(?:CRITICAL:?\s+CVE-\d{4}-\d+|Total:.*CRITICAL:\s*[1-9]|Severity:\s*CRITICAL.*CVE-\d{4}-\d+)'
+    root_cause: "Critical CVE vulnerability detected in container image or dependencies. Requires immediate attention as it may be actively exploited."
+    solution: |
+      1. Identify the affected package and version from scan output
+      2. Check if a patched version is available: trivy image --severity CRITICAL <image>
+      3. Update the vulnerable package/base image
+      4. If no patch available, evaluate mitigation strategies
+      5. Document accepted risk if patching is not immediately possible
+    prevention: |
+      - Run Trivy scans on every MR/commit
+      - Set up automated base image updates (Renovate/Dependabot)
+      - Implement a vulnerability SLA policy
+      - Use distroless or minimal base images
+    confidence: 0.97
+    severity: critical
+    estimated_fix_time: "30 minutes - 4 hours"
+    tags: [cve, security, critical, vulnerability]
+
+  - name: owasp_zap_high_finding
+    pattern: '(?:WARN-NEW:\s*\d+|FAIL-NEW:\s*\d+|High.*(?:SQL Injection|Cross-Site Scripting|Remote Code Execution|Path Traversal)|Risk:\s*High)'
+    root_cause: "OWASP ZAP found high-risk security vulnerabilities in the application. These could include SQL injection, XSS, RCE, or other critical web vulnerabilities."
+    solution: |
+      1. Review ZAP report for specific findings
+      2. Prioritize by CVSS score and exploitability
+      3. Fix input validation / output encoding issues
+      4. Add security headers (CSP, X-Frame-Options, etc.)
+      5. Retest after fixes with targeted ZAP scan
+    prevention: |
+      - Implement input validation and output encoding everywhere
+      - Use parameterized queries (prevent SQL injection)
+      - Implement Content Security Policy headers
+      - Run ZAP baseline scans in CI on every MR
+      - Use security-focused code review checklist
+    confidence: 0.88
+    severity: high
+    estimated_fix_time: "1-8 hours"
+    tags: [owasp, zap, security, web_vulnerability]
+
+  - name: sonarqube_quality_gate_failure
+    pattern: '(?:Quality Gate.*(?:FAIL|ERROR|failed)|SonarQube.*quality gate.*not passed|ERROR.*Quality Gate status.*ERROR|Task failed.*quality gate)'
+    root_cause: "SonarQube quality gate check failed. Code doesn't meet defined quality standards - could be coverage, duplication, bugs, vulnerabilities, or code smells exceeding thresholds."
+    solution: |
+      1. Open SonarQube dashboard to review specific failures
+      2. Check which condition failed (coverage, bugs, etc.)
+      3. Fix critical issues first (bugs > vulnerabilities > code smells)
+      4. If coverage dropped: add tests for new code
+      5. If duplication: refactor duplicated code
+    prevention: |
+      - Run SonarLint in IDE before committing
+      - Set realistic quality gate thresholds
+      - Require quality gate pass for MR merge
+      - Track quality metrics trends in Grafana
+    confidence: 0.90
+    severity: medium
+    estimated_fix_time: "30 minutes - 4 hours"
+    tags: [sonarqube, quality, code_quality]
+
+  - name: vault_token_expired
+    pattern: '(?:permission denied.*vault|Vault token.*expired|Error.*vault.*403|VAULT_TOKEN.*invalid|lease.*expired|Vault.*sealed|vault.*authentication failed)'
+    root_cause: "HashiCorp Vault authentication token has expired or been revoked. Vault may also be sealed or unreachable."
+    solution: |
+      1. Check Vault status: vault status
+      2. If sealed: vault operator unseal (using unseal keys)
+      3. Generate new token: vault token create -policy=ci-policy
+      4. Update CI variable: VAULT_TOKEN in GitLab CI/CD settings
+      5. If using AppRole: vault write auth/approle/role/ci-role token_ttl=24h
+    prevention: |
+      - Use AppRole auth instead of static tokens
+      - Set appropriate token TTL (24h for CI, 1h for services)
+      - Implement automatic token renewal in applications
+      - Monitor Vault token expiration with Prometheus
+      - Set up Vault auto-unseal with KMS or transit
+    confidence: 0.95
+    severity: critical
+    estimated_fix_time: "5-15 minutes"
+    tags: [vault, secrets, authentication, security]
+
+infrastructure:
+  - name: disk_space_exhausted
+    pattern: '(?:No space left on device|ENOSPC|disk quota exceeded|filesystem.*full|cannot write.*no space)'
+    root_cause: "Disk space exhausted on runner or container host. Docker images/containers, build artifacts, or logs consuming all available space."
+    solution: |
+      1. Check disk usage: df -h && du -sh /var/lib/docker/*
+      2. Clean Docker artifacts: docker system prune -af --volumes
+      3. Remove old images: docker image prune -a --filter "until=168h"
+      4. Clean CI artifacts and caches
+      5. Expand disk if consistently near capacity
+    prevention: |
+      - Set up disk usage monitoring with alerts at 80%
+      - Schedule automated Docker cleanup (cron)
+      - Configure log rotation for all services
+      - Set artifact expiration in .gitlab-ci.yml
+      - Use multi-stage builds to reduce image sizes
+    confidence: 0.96
+    severity: critical
+    estimated_fix_time: "5-30 minutes"
+    tags: [disk, space, infrastructure, docker]
+
+  - name: network_timeout
+    pattern: '(?:Connection timed out|ETIMEDOUT|ConnectTimeoutError|Network is unreachable|No route to host|Could not resolve host|ENETUNREACH|Connection refused)'
+    root_cause: "Network connectivity failure. DNS resolution failure, firewall blocking, service down, or network partition."
+    solution: |
+      1. Verify DNS resolution: dig/nslookup <hostname>
+      2. Test connectivity: curl -v <url> or telnet <host> <port>
+      3. Check firewall rules: iptables -L or firewall-cmd --list-all
+      4. Verify service is running: systemctl status <service>
+      5. Check for proxy configuration issues
+    prevention: |
+      - Implement circuit breakers for external dependencies
+      - Add retry logic with exponential backoff
+      - Use health checks and monitoring
+      - Configure appropriate timeouts (connect vs read)
+      - DNS caching to reduce lookup failures
+    confidence: 0.88
+    severity: high
+    estimated_fix_time: "5-30 minutes"
+    tags: [network, timeout, connectivity]
+
+  - name: dns_resolution_failure
+    pattern: '(?:Name or service not known|Temporary failure in name resolution|Could not resolve host|NXDOMAIN|DNS.*SERVFAIL|getaddrinfo.*failed)'
+    root_cause: "DNS resolution failure. DNS server is unreachable, hostname doesn't exist, or DNS cache is stale. In Docker, this often indicates DNS configuration issues in the container or Docker network."
+    solution: |
+      1. Check DNS configuration: cat /etc/resolv.conf
+      2. Test with external DNS: dig @8.8.8.8 <hostname>
+      3. For Docker: check docker network DNS settings
+      4. Flush DNS cache if applicable
+      5. Verify hostname is correct and registered
+    prevention: |
+      - Configure multiple DNS servers
+      - Use static entries for critical internal services
+      - Implement DNS monitoring
+      - Set appropriate DNS TTL values
+    confidence: 0.91
+    severity: high
+    estimated_fix_time: "5-15 minutes"
+    tags: [dns, network, resolution]
+
+  - name: certificate_error
+    pattern: '(?:SSL certificate problem|CERTIFICATE_VERIFY_FAILED|certificate has expired|unable to get local issuer certificate|self[- ]signed certificate|ERR_CERT)'
+    root_cause: "TLS/SSL certificate validation failure. Certificate expired, self-signed cert not trusted, missing intermediate CA, or certificate hostname mismatch."
+    solution: |
+      1. Check certificate: openssl s_client -connect <host>:443
+      2. If expired: renew the certificate (certbot renew)
+      3. If self-signed: add CA to trust store
+      4. If missing intermediate: rebuild certificate chain
+      5. Temporary (not for production): --insecure or verify=false
+    prevention: |
+      - Set up automatic certificate renewal (Let's Encrypt + certbot)
+      - Monitor certificate expiration (30-day warning)
+      - Use proper CA-signed certificates
+      - Keep CA bundle up to date
+    confidence: 0.93
+    severity: high
+    estimated_fix_time: "10-30 minutes"
+    tags: [ssl, tls, certificate, security]
