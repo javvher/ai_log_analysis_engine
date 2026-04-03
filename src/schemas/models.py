@@ -286,6 +286,81 @@ class StatsResponse(BaseModel):
 
 
 # =============================================================================
+# GitLab Webhook Models
+# =============================================================================
+class GitLabBuild(BaseModel):
+    """A single job/build within a GitLab pipeline event."""
+    id: int = Field(default=0, description="Job ID")
+    name: str = Field(default="", description="Job name")
+    stage: str = Field(default="", description="Pipeline stage")
+    status: str = Field(default="", description="Job status (failed, success, etc.)")
+    runner: dict[str, Any] = Field(default_factory=dict)
+
+
+class GitLabObjectAttributes(BaseModel):
+    """Pipeline object attributes from GitLab webhook."""
+    id: int = Field(default=0, description="Pipeline ID")
+    status: str = Field(default="failed", description="Pipeline status")
+    ref: str = Field(default="", description="Branch or tag name")
+    sha: str = Field(default="", description="Commit SHA")
+    source: str = Field(default="", description="Pipeline source (push, web, etc.)")
+
+
+class GitLabProject(BaseModel):
+    """Project info from GitLab webhook."""
+    id: int = Field(default=0)
+    name: str = Field(default="")
+    path_with_namespace: str = Field(default="", description="e.g. myorg/myapp")
+    web_url: str = Field(default="")
+
+
+class GitLabWebhookPayload(BaseModel):
+    """GitLab Pipeline webhook event payload."""
+
+    object_kind: str = Field(default="pipeline", description="Always 'pipeline'")
+    object_attributes: GitLabObjectAttributes = Field(
+        default_factory=GitLabObjectAttributes
+    )
+    project: GitLabProject = Field(default_factory=GitLabProject)
+    builds: list[GitLabBuild] = Field(
+        default_factory=list,
+        description="List of all jobs in the pipeline",
+    )
+
+    model_config = {
+        "json_schema_extra": {
+            "examples": [
+                {
+                    "object_kind": "pipeline",
+                    "object_attributes": {
+                        "id": 456,
+                        "status": "failed",
+                        "ref": "main",
+                        "sha": "abc123def456",
+                        "source": "push",
+                    },
+                    "project": {
+                        "id": 1,
+                        "name": "my-app",
+                        "path_with_namespace": "myorg/my-app",
+                        "web_url": "https://gitlab.com/myorg/my-app",
+                    },
+                    "builds": [
+                        {
+                            "id": 789,
+                            "name": "unit-test",
+                            "stage": "test",
+                            "status": "failed",
+                            "runner": {"description": "shared-runner-01"},
+                        }
+                    ],
+                }
+            ]
+        }
+    }
+
+
+# =============================================================================
 # Vector DB Models
 # =============================================================================
 class VectorEntry(BaseModel):

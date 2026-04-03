@@ -41,6 +41,7 @@ from src.schemas.models import (
     AnalysisTier,
     AnalyzeRequest,
     AnalyzeResponse,
+    GitLabWebhookPayload,
     HealthResponse,
     LogEntry,
     SecurityAnalyzeRequest,
@@ -639,28 +640,24 @@ async def get_embedding_stats() -> JSONResponse:
 # =============================================================================
 @app.post("/api/v1/webhook/pipeline", tags=["Webhooks"])
 @limiter.limit("30/minute")
-async def pipeline_webhook(request: Request) -> JSONResponse:
+async def pipeline_webhook(
+    request: Request, payload: GitLabWebhookPayload
+) -> JSONResponse:
     """
     Receive GitLab pipeline webhook events.
 
     Triggers analysis when a pipeline fails. Configure in GitLab:
-    Settings → Webhooks → Pipeline events → URL: http://ai-analyzer:8000/api/v1/webhook/pipeline
-    """
-    try:
-        payload = await request.json()
-    except Exception:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid JSON payload",
-        )
+    Settings → Webhooks → Pipeline events → URL: https://<your-host>/api/v1/webhook/pipeline
 
+    The payload must be a valid GitLab pipeline webhook JSON body.
+    """
     # Only process failed pipelines
-    pipeline_status = payload.get("object_attributes", {}).get("status", "")
+    pipeline_status = payload.object_attributes.status
     if pipeline_status != "failed":
         return JSONResponse(content={"status": "ignored", "reason": "not a failure"})
 
-    pipeline_id = str(payload.get("object_attributes", {}).get("id", ""))
-    project_name = payload.get("project", {}).get("path_with_namespace", "unknown")
+    pipeline_id = str(payload.object_attributes.id)
+    project_name = payload.project.path_with_namespace or "unknown"
 
     logger.info(
         "Pipeline failure webhook received",
@@ -668,27 +665,27 @@ async def pipeline_webhook(request: Request) -> JSONResponse:
     )
 
     # Extract failed builds
-    builds = payload.get("builds", [])
-    failed_builds = [b for b in builds if b.get("status") == "failed"]
+    failed_builds = [b for b in payload.builds if b.status == "failed"]
 
     results: list[dict[str, Any]] = []
     for build in failed_builds[:5]:  # Limit to 5 failed jobs
+        runner_desc = build.runner.get("description", "unknown") if isinstance(build.runner, dict) else "unknown"
         log_content = (
             f"Pipeline {pipeline_id} failed in project {project_name}. "
-            f"Job '{build.get('name', 'unknown')}' in stage '{build.get('stage', 'unknown')}' "
-            f"failed with status: {build.get('status', 'unknown')}. "
-            f"Runner: {build.get('runner', {}).get('description', 'unknown')}"
+            f"Job '{build.name}' in stage '{build.stage}' "
+            f"failed with status: {build.status}. "
+            f"Runner: {runner_desc}"
         )
 
         log_entry = LogEntry(
-            id=f"webhook-{pipeline_id}-{build.get('id', '')}",
+            id=f"webhook-{pipeline_id}-{build.id}",
             timestamp=datetime.now(timezone.utc),
             message=log_content,
             level="ERROR",
             source="gitlab-webhook",
             pipeline_id=pipeline_id,
-            job_name=build.get("name"),
-            stage=build.get("stage"),
+            job_name=build.name,
+            stage=build.stage,
             project=project_name,
         )
 
@@ -696,8 +693,8 @@ async def pipeline_webhook(request: Request) -> JSONResponse:
             result = await app_state.log_processor.analyze_single(log_entry)
             if result:
                 results.append({
-                    "job": build.get("name"),
-                    "stage": build.get("stage"),
+                    "job": build.name,
+                    "stage": build.stage,
                     "analysis_id": result.id,
                     "tier": result.tier.value,
                     "root_cause": result.root_cause[:200],
