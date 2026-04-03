@@ -20,6 +20,10 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 import yaml
+from dotenv import load_dotenv
+
+# Load .env before anything else so all os.environ.get() calls see the values
+load_dotenv(override=False)
 from fastapi import Body, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse

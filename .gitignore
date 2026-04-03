@@ -1,0 +1,39 @@
+# =============================================================================
+# AI Observability Platform — .gitignore
+# =============================================================================
+
+# Secrets — never commit
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+htmlcov/
+.coverage
+
+# Model cache (large files)
+cache/
+*.bin
+*.pt
+*.safetensors
+
+# Logs
+logs/
+*.log
+
+# Local data
+data/
+
+# VS Code
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
