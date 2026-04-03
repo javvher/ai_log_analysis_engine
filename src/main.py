@@ -49,6 +49,7 @@ from src.schemas.models import (
 )
 from src.storage.elasticsearch_client import ElasticsearchClient
 from src.storage.vector_db import VectorDBClient
+from src.utils.gitlab_client import GitLabClient
 from src.utils.logger import get_logger, new_correlation_id, setup_logging
 from src.utils.metrics import (
     COMPONENT_HEALTH,
@@ -85,6 +86,7 @@ class AppState:
         self.security_analyzer: SecurityAnalyzer | None = None
         self.log_processor: LogProcessor | None = None
         self.alert_manager: AlertManager | None = None
+        self.gitlab_client: GitLabClient | None = None
         self.stream_task: asyncio.Task[None] | None = None
         self.start_time: float = time.time()
         self.ready: bool = False
@@ -169,6 +171,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             app_state.alert_manager.process_analysis_result
         )
 
+        logger.info("Initializing GitLab client")
+        app_state.gitlab_client = GitLabClient(config)
+
         # Ensure ES alert index exists
         await app_state.es_client.ensure_alert_index()
 
@@ -232,6 +237,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await app_state.rag_engine.close()
         if app_state.alert_manager:
             await app_state.alert_manager.close()
+        if app_state.gitlab_client:
+            await app_state.gitlab_client.close()
         if app_state.es_client:
             await app_state.es_client.close()
         if app_state.vector_db:
@@ -646,10 +653,13 @@ async def pipeline_webhook(
     """
     Receive GitLab pipeline webhook events.
 
-    Triggers analysis when a pipeline fails. Configure in GitLab:
-    Settings → Webhooks → Pipeline events → URL: https://<your-host>/api/v1/webhook/pipeline
+    For each failed job:
+    1. Fetches the real job trace log from GitLab API (if token is configured)
+    2. Runs the log through the two-tier analysis pipeline
+    3. Checks job artifacts for security reports (Trivy, ZAP, SonarQube)
+    4. Analyzes any security reports found
 
-    The payload must be a valid GitLab pipeline webhook JSON body.
+    Configure in GitLab: Settings → Webhooks → Pipeline events
     """
     # Only process failed pipelines
     pipeline_status = payload.object_attributes.status
@@ -657,30 +667,48 @@ async def pipeline_webhook(
         return JSONResponse(content={"status": "ignored", "reason": "not a failure"})
 
     pipeline_id = str(payload.object_attributes.id)
+    project_id = payload.project.id
     project_name = payload.project.path_with_namespace or "unknown"
+    gl = app_state.gitlab_client
 
     logger.info(
         "Pipeline failure webhook received",
         extra={"pipeline_id": pipeline_id, "project": project_name},
     )
 
-    # Extract failed builds
     failed_builds = [b for b in payload.builds if b.status == "failed"]
 
     results: list[dict[str, Any]] = []
-    for build in failed_builds[:5]:  # Limit to 5 failed jobs
-        runner_desc = build.runner.get("description", "unknown") if isinstance(build.runner, dict) else "unknown"
-        log_content = (
-            f"Pipeline {pipeline_id} failed in project {project_name}. "
-            f"Job '{build.name}' in stage '{build.stage}' "
-            f"failed with status: {build.status}. "
-            f"Runner: {runner_desc}"
-        )
+    security_results: list[dict[str, Any]] = []
 
+    for build in failed_builds[:5]:  # Limit to 5 failed jobs
+        # -----------------------------------------------------------------
+        # Step 1: Fetch the real job log from GitLab API
+        # -----------------------------------------------------------------
+        job_log: str | None = None
+        if gl and gl.is_configured:
+            job_log = await gl.get_job_log(project_id, build.id)
+
+        # Fall back to a descriptive summary if log fetch failed / no token
+        if not job_log:
+            runner_desc = (
+                build.runner.get("description", "unknown")
+                if isinstance(build.runner, dict)
+                else "unknown"
+            )
+            job_log = (
+                f"Pipeline {pipeline_id} failed in project {project_name}.\n"
+                f"Job '{build.name}' in stage '{build.stage}' failed.\n"
+                f"Runner: {runner_desc}"
+            )
+
+        # -----------------------------------------------------------------
+        # Step 2: Analyze the log through Tier 1 / Tier 2 pipeline
+        # -----------------------------------------------------------------
         log_entry = LogEntry(
             id=f"webhook-{pipeline_id}-{build.id}",
             timestamp=datetime.now(timezone.utc),
-            message=log_content,
+            message=job_log,
             level="ERROR",
             source="gitlab-webhook",
             pipeline_id=pipeline_id,
@@ -695,16 +723,62 @@ async def pipeline_webhook(
                 results.append({
                     "job": build.name,
                     "stage": build.stage,
+                    "log_fetched": gl is not None and gl.is_configured,
                     "analysis_id": result.id,
                     "tier": result.tier.value,
                     "root_cause": result.root_cause[:200],
                     "confidence": result.confidence,
                 })
 
+        # -----------------------------------------------------------------
+        # Step 3: Check artifacts for security reports
+        # -----------------------------------------------------------------
+        if gl and gl.is_configured and app_state.security_analyzer:
+            artifacts = await gl.get_security_artifacts(project_id, build.id)
+            for scan_type, (filename, content) in artifacts.items():
+                try:
+                    analyzer = app_state.security_analyzer
+                    if scan_type == "trivy":
+                        scan_result = analyzer.parse_trivy_report(content)
+                    elif scan_type == "owasp_zap":
+                        fmt = "xml" if filename.endswith(".xml") else "json"
+                        scan_result = analyzer.parse_zap_report(content, format=fmt)
+                    elif scan_type == "sonarqube":
+                        scan_result = analyzer.parse_sonarqube_report(content)
+                    else:
+                        continue
+
+                    analysis = analyzer.aggregate_findings(scan_result)
+                    security_results.append({
+                        "job": build.name,
+                        "scan_type": scan_type,
+                        "artifact": filename,
+                        "risk_level": analysis.risk_level.value,
+                        "summary": analysis.summary,
+                        "total_findings": analysis.total_findings,
+                        "priority_actions_count": len(analysis.priority_actions),
+                    })
+
+                    logger.info(
+                        "Security artifact analyzed",
+                        extra={
+                            "job": build.name,
+                            "scan_type": scan_type,
+                            "risk_level": analysis.risk_level.value,
+                        },
+                    )
+                except Exception as exc:
+                    logger.error(
+                        "Security artifact analysis failed",
+                        extra={"scan_type": scan_type, "error": str(exc)},
+                    )
+
     return JSONResponse(
         content={
             "status": "processed",
             "pipeline_id": pipeline_id,
+            "gitlab_logs_fetched": gl is not None and gl.is_configured,
             "analyses": results,
+            "security_analyses": security_results,
         }
     )
