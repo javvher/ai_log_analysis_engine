@@ -89,10 +89,22 @@ class GitLabClient:
 
         client = await self._get_client()
         url = f"/api/v4/projects/{project_id}/jobs/{job_id}/trace"
+        logger.info(
+            "Fetching job log from GitLab",
+            extra={
+                "url": f"{self._base_url}{url}",
+                "project_id": project_id,
+                "job_id": job_id,
+            },
+        )
         try:
             response = await client.get(url)
             response.raise_for_status()
             log_text = response.text
+            logger.info(
+                "Job log fetched successfully",
+                extra={"job_id": job_id, "log_length": len(log_text)},
+            )
             # Return the tail — the most relevant part is at the end
             return log_text[-8000:] if len(log_text) > 8000 else log_text
         except httpx.HTTPStatusError as exc:
