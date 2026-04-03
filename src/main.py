@@ -10,18 +10,17 @@ Production-grade service with:
 - Rate limiting on API endpoints
 """
 
-from __future__ import annotations
-
 import asyncio
 import os
 import time
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator
 
 import yaml
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import Body, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
@@ -380,7 +379,7 @@ async def metrics() -> Response:
 # =============================================================================
 @app.post("/api/v1/analyze", response_model=AnalyzeResponse, tags=["Analysis"])
 @limiter.limit("60/minute")
-async def analyze_log(request: Request, body: AnalyzeRequest) -> AnalyzeResponse:
+async def analyze_log(request: Request, body: AnalyzeRequest = Body(...)) -> AnalyzeResponse:
     """
     Analyze a log entry on-demand through the two-tier pipeline.
 
@@ -407,7 +406,7 @@ async def analyze_log(request: Request, body: AnalyzeRequest) -> AnalyzeResponse
 
     # Build LogEntry
     log_entry = LogEntry(
-        id=f"api-{cid[:12]}",
+        id=str(uuid.uuid4()),
         timestamp=datetime.now(timezone.utc),
         message=body.log_content,
         level="ERROR",
@@ -518,7 +517,7 @@ async def analyze_batch(request: Request, logs: list[AnalyzeRequest]) -> JSONRes
 
     for log_req in logs:
         log_entry = LogEntry(
-            id=f"batch-{new_correlation_id()[:12]}",
+            id=str(uuid.uuid4()),
             timestamp=datetime.now(timezone.utc),
             message=log_req.log_content,
             level="ERROR",

@@ -14,6 +14,7 @@ import json
 import os
 import re
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -282,7 +283,7 @@ class RAGEngine:
 
             if llm_response:
                 result = AnalysisResult(
-                    id=f"rag-{int(time.time() * 1000)}",
+                    id=str(uuid.uuid4()),
                     timestamp=datetime.now(timezone.utc),
                     tier=AnalysisTier.TIER2_RAG_LLM,
                     status=AnalysisStatus.SUCCESS,
@@ -303,7 +304,7 @@ class RAGEngine:
                 # Fallback: use the best similar case
                 best = similar_cases[0]
                 result = AnalysisResult(
-                    id=f"rag-fallback-{int(time.time() * 1000)}",
+                    id=str(uuid.uuid4()),
                     timestamp=datetime.now(timezone.utc),
                     tier=AnalysisTier.TIER2_RAG_LLM,
                     status=AnalysisStatus.PARTIAL,
@@ -318,7 +319,7 @@ class RAGEngine:
                 )
             else:
                 result = AnalysisResult(
-                    id=f"rag-none-{int(time.time() * 1000)}",
+                    id=str(uuid.uuid4()),
                     timestamp=datetime.now(timezone.utc),
                     tier=AnalysisTier.TIER2_RAG_LLM,
                     status=AnalysisStatus.FAILED,
@@ -351,7 +352,7 @@ class RAGEngine:
                 extra={"error": str(exc), "elapsed_ms": round(elapsed_ms, 2)},
             )
             return AnalysisResult(
-                id=f"rag-error-{int(time.time() * 1000)}",
+                id=str(uuid.uuid4()),
                 timestamp=datetime.now(timezone.utc),
                 tier=AnalysisTier.TIER2_RAG_LLM,
                 status=AnalysisStatus.FAILED,
@@ -494,23 +495,36 @@ class RAGEngine:
     @staticmethod
     def _build_llm_response(data: dict[str, Any], raw: str) -> LLMResponse:
         """Build a validated LLMResponse from parsed JSON data."""
+        # Helper to convert any value to string
+        def to_string(value: Any, default: str = "") -> str:
+            if isinstance(value, str):
+                return value
+            elif isinstance(value, list):
+                return "\n".join(str(v) for v in value)
+            elif isinstance(value, dict):
+                return json.dumps(value, indent=2)
+            elif value is None:
+                return default
+            else:
+                return str(value)
+        
         # Map severity string to enum
-        severity_str = data.get("severity", "medium").lower()
+        severity_str = str(data.get("severity", "medium")).lower()
         try:
             severity = Severity(severity_str)
         except ValueError:
             severity = Severity.MEDIUM
 
         return LLMResponse(
-            root_cause=data.get("root_cause", "Unknown"),
-            solution=data.get("solution", "Manual investigation required."),
-            prevention=data.get("prevention", ""),
+            root_cause=to_string(data.get("root_cause"), "Unknown"),
+            solution=to_string(data.get("solution"), "Manual investigation required."),
+            prevention=to_string(data.get("prevention"), ""),
             confidence=min(1.0, max(0.0, float(data.get("confidence", 0.5)))),
             severity=severity,
-            category=data.get("category", ""),
-            estimated_fix_time=data.get("estimated_fix_time", ""),
-            related_components=data.get("related_components", []),
-            tags=data.get("tags", []),
+            category=to_string(data.get("category"), ""),
+            estimated_fix_time=to_string(data.get("estimated_fix_time"), ""),
+            related_components=data.get("related_components", []) if isinstance(data.get("related_components"), list) else [],
+            tags=data.get("tags", []) if isinstance(data.get("tags"), list) else [],
             raw_response=raw,
         )
 

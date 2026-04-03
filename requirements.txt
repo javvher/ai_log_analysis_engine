@@ -5,7 +5,7 @@
 # Web framework
 fastapi==0.115.6
 uvicorn[standard]==0.34.0
-uvloop==0.21.0
+uvloop==0.21.0; sys_platform != "win32"
 pydantic==2.10.4
 pydantic-settings==2.7.1
 
@@ -16,7 +16,7 @@ httpx==0.28.1
 elasticsearch[async]==8.17.0
 
 # Vector database
-qdrant-client==1.13.2
+qdrant-client>=1.16.0,<1.18.0
 
 # Embeddings
 sentence-transformers==3.3.1

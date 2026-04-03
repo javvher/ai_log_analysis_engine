@@ -1,0 +1,7 @@
+{
+  "log_content": "java.lang.OutOfMemoryError: Java heap space\nat java.base/java.util.Arrays.copyOf\nContainer killed by OOM Killer.",
+  "pipeline_id": "67890",
+  "job_name": "unit-tests",
+  "stage": "test",
+  "project": "myorg/payment-service"
+}

@@ -155,7 +155,7 @@ services:
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434}
       # Alerting integrations
       - GRAFANA_API_TOKEN=${GRAFANA_API_TOKEN:-}
-      - GRAFANA_WEBHOOK_URL=${GRAFANA_WEBHOOK_URL:-http://grafana:3000/api/annotations}
+      - GRAFANA_WEBHOOK_URL=${GRAFANA_WEBHOOK_URL:-}
       - GITLAB_API_TOKEN=${GITLAB_API_TOKEN:-}
       - GITLAB_URL=${GITLAB_URL:-http://gitlab:8080}
       # Vault integration (optional)

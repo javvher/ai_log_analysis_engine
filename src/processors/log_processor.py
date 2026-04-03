@@ -269,7 +269,7 @@ class LogProcessor:
                 ANALYSIS_DURATION.labels(tier="tier1_pattern").observe(elapsed_ms / 1000)
 
                 result = AnalysisResult(
-                    id=f"t1-{uuid.uuid4().hex[:12]}",
+                    id=str(uuid.uuid4()),
                     timestamp=datetime.now(timezone.utc),
                     tier=AnalysisTier.TIER1_PATTERN,
                     status=AnalysisStatus.SUCCESS,

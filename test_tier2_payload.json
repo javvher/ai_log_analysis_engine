@@ -1,0 +1,7 @@
+{
+  "log_content": "CustomApplicationException: Failed to synchronize database connection pool after timeout. Thread count exceeded 512 with pending queries: 48. Database state unknown after partial rollback transaction 89234.",
+  "pipeline_id": "test-tier2-001",
+  "job_name": "data-sync",
+  "stage": "database-migration",
+  "project": "myorg/data-platform"
+}

@@ -121,7 +121,7 @@ class AlertManager:
     async def _get_http_client(self) -> httpx.AsyncClient:
         """Get or create async HTTP client."""
         if self._http_client is None or self._http_client.is_closed:
-            self._http_client = httpx.AsyncClient(timeout=30.0)
+            self._http_client = httpx.AsyncClient(timeout=100.0)
         return self._http_client
 
     # -------------------------------------------------------------------------
@@ -174,15 +174,19 @@ class AlertManager:
             # Get routing channels for this severity
             channels = self._get_channels(alert.severity)
 
-            # Deliver to each channel
+            # Deliver to each channel, tracking which channels actually have tasks
             delivery_tasks = []
+            active_channels = []
             for channel in channels:
                 if channel == AlertChannel.GRAFANA and self._grafana_url:
                     delivery_tasks.append(self._send_grafana(alert))
+                    active_channels.append(channel)
                 elif channel == AlertChannel.GITLAB and self._gitlab_url and self._gitlab_token:
                     delivery_tasks.append(self._send_gitlab(alert))
+                    active_channels.append(channel)
                 elif channel == AlertChannel.ELASTICSEARCH:
                     delivery_tasks.append(self._send_elasticsearch(alert))
+                    active_channels.append(channel)
 
             # Execute all deliveries concurrently
             if delivery_tasks:
@@ -192,12 +196,12 @@ class AlertManager:
                         logger.error(
                             "Alert delivery failed",
                             extra={
-                                "channel": channels[i].value if i < len(channels) else "unknown",
+                                "channel": active_channels[i].value,
                                 "error": str(res),
                             },
                         )
                     else:
-                        alert.channels_sent.append(channels[i])
+                        alert.channels_sent.append(active_channels[i])
 
             # Record the alert
             self._record_alert(alert)

@@ -20,7 +20,7 @@ from src.schemas.models import PatternMatch, Severity
 from src.utils.logger import get_logger
 from src.utils.metrics import (
     ANALYSIS_REQUESTS,
-    PATTERN_COUNT,
+    PATTERNS_TOTAL,
     PATTERN_HIT_RATE,
     PATTERN_MATCHES,
     PATTERNS_LEARNED,
@@ -155,7 +155,7 @@ class PatternMatcher:
                         )
 
                 self._patterns[category] = compiled_list
-                PATTERN_COUNT.labels(category=category).set(len(compiled_list))
+                PATTERNS_TOTAL.labels(category=category).set(len(compiled_list))
 
             logger.info(
                 "Patterns loaded and compiled",
@@ -399,7 +399,7 @@ class PatternMatcher:
             if category not in self._patterns:
                 self._patterns[category] = []
             self._patterns[category].append(new_pattern)
-            PATTERN_COUNT.labels(category=category).set(len(self._patterns[category]))
+            PATTERNS_TOTAL.labels(category=category).set(len(self._patterns[category]))
             self._patterns_learned_count += 1
             PATTERNS_LEARNED.inc()
 

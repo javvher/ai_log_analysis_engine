@@ -14,7 +14,7 @@ service:
 
 elasticsearch:
   hosts:
-    - "http://localhost:9200"
+    - "http://100.112.28.96:9200"
   timeout: 30
   max_retries: 3
   retry_on_timeout: true
@@ -50,8 +50,8 @@ qdrant:
 
 ollama:
   base_url: "http://localhost:11434"
-  model: "llama3.1:8b"
-  timeout: 60
+  model: "mistral:7b"
+  timeout: 90
   max_retries: 2
   options:
     temperature: 0.3
