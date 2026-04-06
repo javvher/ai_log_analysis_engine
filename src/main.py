@@ -499,8 +499,8 @@ async def analyze_security_scan(
             detail=f"Unsupported scan type: {body.scan_type}",
         )
 
-    # Aggregate and summarize
-    analysis = analyzer.aggregate_findings(scan_result)
+    # Aggregate and analyze with LLM
+    analysis = await analyzer.analyze_with_llm(scan_result)
 
     return JSONResponse(content=analysis.model_dump(mode="json"))
 
@@ -752,7 +752,7 @@ async def pipeline_webhook(
                     else:
                         continue
 
-                    analysis = analyzer.aggregate_findings(scan_result)
+                    analysis = await analyzer.analyze_with_llm(scan_result)
                     security_results.append({
                         "job": build.name,
                         "scan_type": scan_type,
@@ -761,6 +761,7 @@ async def pipeline_webhook(
                         "summary": analysis.summary,
                         "total_findings": analysis.total_findings,
                         "priority_actions_count": len(analysis.priority_actions),
+                        "llm_analyzed": bool(analysis.llm_analysis),
                     })
 
                     logger.info(

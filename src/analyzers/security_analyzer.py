@@ -8,9 +8,15 @@ sends results to the LLM for prioritized remediation guidance.
 from __future__ import annotations
 
 import json
+import os
 import re
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
+
+import httpx
+import yaml
 
 from src.schemas.models import (
     ScanType,
@@ -497,3 +503,191 @@ class SecurityAnalyzer:
                 )
 
         return recommendations
+
+    # -------------------------------------------------------------------------
+    # LLM-powered analysis
+    # -------------------------------------------------------------------------
+    def _load_prompts(self) -> dict[str, Any]:
+        """Load prompt templates from prompts.yaml."""
+        path = Path(__file__).parent.parent.parent / "config" / "prompts.yaml"
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return yaml.safe_load(f) or {}
+        except Exception as exc:
+            logger.error("Failed to load prompts", extra={"error": str(exc)})
+            return {}
+
+    def _build_findings_text(self, scan_result: SecurityScanResult) -> tuple[str, str]:
+        """Build summary and detailed findings text for the LLM prompt."""
+        summary_lines = []
+        for sev, count in scan_result.summary.items():
+            if count > 0:
+                summary_lines.append(f"  {sev}: {count}")
+        findings_summary = "\n".join(summary_lines) if summary_lines else "  No findings"
+
+        detail_lines = []
+        for vuln in scan_result.vulnerabilities[:20]:  # Cap at 20 to fit context
+            line = f"- [{vuln.severity.value.upper()}] {vuln.title}"
+            if vuln.package_name:
+                line += f" (package: {vuln.package_name}"
+                if vuln.installed_version:
+                    line += f" {vuln.installed_version}"
+                if vuln.fixed_version:
+                    line += f" → fix: {vuln.fixed_version}"
+                line += ")"
+            if vuln.cve_id:
+                line += f" [{vuln.cve_id}]"
+            if vuln.cvss_score is not None:
+                line += f" CVSS: {vuln.cvss_score}"
+            if vuln.description:
+                line += f"\n  {vuln.description[:150]}"
+            detail_lines.append(line)
+        detailed_findings = "\n".join(detail_lines) if detail_lines else "  No detailed findings"
+
+        return findings_summary, detailed_findings
+
+    async def analyze_with_llm(
+        self, scan_result: SecurityScanResult
+    ) -> SecurityAnalysisResult:
+        """
+        Analyze security findings using the LLM for intelligent remediation.
+
+        Falls back to the static aggregate_findings() if the LLM is unavailable.
+
+        Args:
+            scan_result: Parsed scan results from any scanner
+
+        Returns:
+            SecurityAnalysisResult with LLM-generated guidance
+        """
+        # Always compute the static analysis first as a baseline/fallback
+        static_result = self.aggregate_findings(scan_result)
+
+        # If no findings, skip LLM — nothing to analyze
+        total = sum(scan_result.summary.values())
+        if total == 0:
+            return static_result
+
+        # Load Ollama config
+        ollama_cfg = self._config.get("ollama", {})
+        ollama_url = os.environ.get(
+            "OLLAMA_BASE_URL", ollama_cfg.get("base_url", "http://localhost:11434")
+        )
+        model = ollama_cfg.get("model", "mistral:7b")
+        timeout = ollama_cfg.get("timeout", 90)
+        options = ollama_cfg.get("options", {})
+        keep_alive = ollama_cfg.get("keep_alive", "10m")
+
+        # Build prompt from templates
+        prompts = self._load_prompts()
+        sec_prompts = prompts.get("security_analysis", {})
+        system_prompt = sec_prompts.get("system", "")
+        user_template = sec_prompts.get("user_template", "")
+
+        if not system_prompt or not user_template:
+            logger.warning("Security analysis prompts not found, using static analysis")
+            return static_result
+
+        findings_summary, detailed_findings = self._build_findings_text(scan_result)
+
+        user_prompt = user_template.format(
+            scan_type=scan_result.scan_type.value,
+            scan_target=scan_result.target,
+            scan_date=scan_result.timestamp.isoformat(),
+            findings_summary=findings_summary,
+            detailed_findings=detailed_findings,
+        )
+
+        # Call Ollama
+        request_body = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "stream": False,
+            "format": "json",
+            "keep_alive": keep_alive,
+            "options": options,
+        }
+
+        try:
+            async with httpx.AsyncClient(
+                base_url=ollama_url,
+                timeout=httpx.Timeout(timeout, connect=10.0),
+            ) as client:
+                logger.info(
+                    "Sending security findings to LLM",
+                    extra={"scan_type": scan_result.scan_type.value, "model": model},
+                )
+                response = await client.post("/api/chat", json=request_body)
+                response.raise_for_status()
+
+            result_data = response.json()
+            content = result_data.get("message", {}).get("content", "")
+
+            # Parse LLM JSON response
+            llm_data = self._parse_llm_json(content)
+            if not llm_data:
+                logger.warning("Failed to parse LLM response, using static analysis")
+                return static_result
+
+            # Build result from LLM output, falling back to static for missing fields
+            risk_str = llm_data.get("risk_level", static_result.risk_level.value)
+            risk_map = {
+                "critical": Severity.CRITICAL, "high": Severity.HIGH,
+                "medium": Severity.MEDIUM, "low": Severity.LOW,
+            }
+            risk_level = risk_map.get(risk_str.lower(), static_result.risk_level)
+
+            priority_actions = llm_data.get("priority_actions", static_result.priority_actions)
+            recommendations = llm_data.get("recommendations", static_result.recommendations)
+            compliance_notes = llm_data.get("compliance_notes", "")
+
+            return SecurityAnalysisResult(
+                scan_type=scan_result.scan_type,
+                risk_level=risk_level,
+                summary=llm_data.get("summary", static_result.summary),
+                total_findings=llm_data.get("total_findings", static_result.total_findings),
+                priority_actions=priority_actions if isinstance(priority_actions, list) else static_result.priority_actions,
+                recommendations=recommendations if isinstance(recommendations, list) else static_result.recommendations,
+                compliance_notes=compliance_notes if isinstance(compliance_notes, str) else "",
+                llm_analysis=content,
+            )
+
+        except httpx.TimeoutException:
+            logger.warning("LLM timed out for security analysis, using static analysis")
+            return static_result
+        except Exception as exc:
+            logger.error(
+                "LLM security analysis failed, using static analysis",
+                extra={"error": str(exc)},
+            )
+            return static_result
+
+    @staticmethod
+    def _parse_llm_json(content: str) -> dict[str, Any] | None:
+        """Parse JSON from LLM response, handling markdown code blocks."""
+        # Direct parse
+        try:
+            return json.loads(content)
+        except json.JSONDecodeError:
+            pass
+
+        # JSON in markdown code block
+        match = re.search(r"```(?:json)?\s*\n?(.*?)\n?\s*```", content, re.DOTALL)
+        if match:
+            try:
+                return json.loads(match.group(1))
+            except json.JSONDecodeError:
+                pass
+
+        # Any JSON object in the text
+        match = re.search(r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", content, re.DOTALL)
+        if match:
+            try:
+                return json.loads(match.group(0))
+            except json.JSONDecodeError:
+                pass
+
+        return None

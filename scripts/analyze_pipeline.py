@@ -136,8 +136,8 @@ async def main(project_id: int, pipeline_id: int) -> None:
                 else:
                     continue
 
-                # Aggregate
-                analysis = analyzer.aggregate_findings(scan_result)
+                # Aggregate — use LLM if available, else static fallback
+                analysis = await analyzer.analyze_with_llm(scan_result)
 
                 print(f"    Risk level : {analysis.risk_level.value.upper()}")
                 print(f"    Findings   : {analysis.total_findings}")
@@ -154,6 +154,10 @@ async def main(project_id: int, pipeline_id: int) -> None:
                     print(f"    Recommendations:")
                     for rec in analysis.recommendations[:3]:
                         print(f"      • {rec}")
+
+                if analysis.llm_analysis:
+                    print(f"\n    [LLM Analysis]")
+                    print(f"    {analysis.summary}")
 
                 all_results.append({
                     "job": job["name"],
