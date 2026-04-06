@@ -19,15 +19,15 @@ logger = get_logger("gitlab_client")
 # Security artifact filenames recognized by the analyzer
 # Keys match the ScanType enum values used by SecurityAnalyzer
 SECURITY_ARTIFACT_FILES: dict[str, str] = {
-    "trivy": "trivy-report.json",
-    "owasp_zap": "zap-report.json",
+    "trivy": "trivy-image-report.json",
+    "owasp_zap": "report.json",
     "sonarqube": "sonarqube-report.json",
 }
 
 # Fallback filenames to try if the primary name isn't found
 SECURITY_ARTIFACT_FALLBACKS: dict[str, list[str]] = {
-    "trivy": ["gl-container-scanning-report.json", "trivy.json"],
-    "owasp_zap": ["gl-dast-report.json", "zap.json", "zap-report.xml"],
+    "trivy": ["trivy-fs-report.json", "trivy-report.json", "gl-container-scanning-report.json"],
+    "owasp_zap": ["report.xml", "zap-report.json", "gl-dast-report.json"],
     "sonarqube": ["gl-sast-sonarqube-report.json", "sonar-report.json"],
 }
 

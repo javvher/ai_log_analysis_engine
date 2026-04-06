@@ -30,14 +30,14 @@ from src.analyzers.security_analyzer import SecurityAnalyzer
 
 # Same artifact filenames as gitlab_client.py
 SECURITY_ARTIFACT_FILES: dict[str, str] = {
-    "trivy": "trivy-report.json",
-    "owasp_zap": "zap-report.json",
+    "trivy": "trivy-image-report.json",
+    "owasp_zap": "report.json",
     "sonarqube": "sonarqube-report.json",
 }
 
 SECURITY_ARTIFACT_FALLBACKS: dict[str, list[str]] = {
-    "trivy": ["gl-container-scanning-report.json", "trivy.json"],
-    "owasp_zap": ["gl-dast-report.json", "zap.json", "zap-report.xml"],
+    "trivy": ["trivy-fs-report.json", "trivy-report.json", "gl-container-scanning-report.json"],
+    "owasp_zap": ["report.xml", "zap-report.json", "gl-dast-report.json"],
     "sonarqube": ["gl-sast-sonarqube-report.json", "sonar-report.json"],
 }
 
