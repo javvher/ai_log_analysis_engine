@@ -110,8 +110,8 @@ alerting:
     webhook_url: "http://localhost:3000/api/annotations"
     dashboard_uid: "ai-analyzer"
   gitlab:
-    url: "http://localhost:8080"
-    default_project_id: 1
+    url: "https://gitlab.com"
+    default_project_id: 77636114
     create_issues: true
     comment_on_mr: true
 
