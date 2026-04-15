@@ -50,14 +50,14 @@ qdrant:
 
 ollama:
   base_url: "http://localhost:11434"
-  model: "mistral:7b"
-  timeout: 90
+  model: "neural-chat:7b"
+  timeout: 120
   max_retries: 2
   options:
     temperature: 0.3
-    num_ctx: 32768
-    num_thread: 8
-    num_predict: 2048
+    num_ctx: 8192
+    num_thread: 12
+    num_predict: 512
     top_p: 0.9
     repeat_penalty: 1.1
   keep_alive: "10m"
