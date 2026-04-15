@@ -3,10 +3,14 @@
 Standalone script to fetch and analyze security artifacts from a GitLab pipeline.
 
 Usage:
-    python scripts/analyze_pipeline.py <project_id> <pipeline_id>
+    python scripts/analyze_pipeline.py <project_id> <pipeline_id> [--json] [--pdf [file.pdf]]
     python scripts/analyze_pipeline.py 77636114 2351096171
+    python scripts/analyze_pipeline.py 77636114 2351096171 --pdf report.pdf
 
 Requires GITLAB_API_TOKEN env var (or in .env file).
+
+Customize the PDF layout by editing:
+    scripts/security_report_template.html
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ import asyncio
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 # Add project root to path so imports work
@@ -27,6 +32,47 @@ load_dotenv()
 import httpx
 
 from src.analyzers.security_analyzer import SecurityAnalyzer
+
+# PDF report template (sits next to this script)
+_TEMPLATE_PATH = Path(__file__).parent / "security_report_template.html"
+
+
+def generate_pdf(results: list[dict], output_path: str, project_name: str, pipeline_id: int) -> None:
+    """
+    Render the Jinja2 HTML template and convert it to a PDF file.
+
+    Customize the output by editing:
+        scripts/security_report_template.html  ← layout + CSS
+    """
+    try:
+        from jinja2 import Environment, FileSystemLoader, select_autoescape
+        from xhtml2pdf import pisa
+    except ImportError as exc:
+        print(f"\nERROR: Missing PDF dependency — {exc}")
+        print("Run:  pip install xhtml2pdf jinja2")
+        sys.exit(1)
+
+    env = Environment(
+        loader=FileSystemLoader(str(_TEMPLATE_PATH.parent)),
+        autoescape=select_autoescape(["html"]),
+    )
+    template = env.get_template(_TEMPLATE_PATH.name)
+
+    generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    html = template.render(
+        project_name=project_name,
+        pipeline_id=pipeline_id,
+        generated_at=generated_at,
+        results=results,
+    )
+
+    with open(output_path, "wb") as pdf_file:
+        status = pisa.CreatePDF(html, dest=pdf_file)
+
+    if status.err:
+        print(f"\nWARNING: PDF generated with {status.err} error(s) — check {output_path}")
+    else:
+        print(f"\n✓ PDF report saved → {output_path}")
 
 # Same artifact filenames as gitlab_client.py
 SECURITY_ARTIFACT_FILES: dict[str, str] = {
@@ -161,11 +207,16 @@ async def main(project_id: int, pipeline_id: int) -> None:
 
                 all_results.append({
                     "job": job["name"],
+                    "stage": job["stage"],
                     "scan_type": scan_type,
                     "artifact": filename,
                     "risk_level": analysis.risk_level.value,
-                    "total_findings": analysis.total_findings,
-                    "priority_actions_count": len(analysis.priority_actions),
+                    "findings_total": sum(analysis.total_findings.values()) if isinstance(analysis.total_findings, dict) else analysis.total_findings,
+                    "findings_by_severity": analysis.total_findings if isinstance(analysis.total_findings, dict) else {},
+                    "summary": analysis.summary,
+                    "priority_actions": analysis.priority_actions,
+                    "recommendations": analysis.recommendations,
+                    "llm_analysis": analysis.llm_analysis,
                 })
 
         # 3. Summary
@@ -183,13 +234,27 @@ async def main(project_id: int, pipeline_id: int) -> None:
 
         # 4. Optionally dump JSON
         if "--json" in sys.argv:
-            print(json.dumps(all_results, indent=2))
+            # Strip non-serialisable objects before dumping
+            json_safe = [
+                {k: v for k, v in r.items() if k != "llm_analysis"}
+                for r in all_results
+            ]
+            print(json.dumps(json_safe, indent=2))
+
+        # 5. Optionally generate PDF
+        if "--pdf" in sys.argv:
+            idx = sys.argv.index("--pdf")
+            pdf_path = sys.argv[idx + 1] if idx + 1 < len(sys.argv) and not sys.argv[idx + 1].startswith("--") else f"security_report_{pipeline_id}.pdf"
+            if total_artifacts == 0:
+                print("\nNo artifacts found — skipping PDF generation.")
+            else:
+                generate_pdf(all_results, pdf_path, project_name=f"project-{project_id}", pipeline_id=pipeline_id)
 
 
 if __name__ == "__main__":
     if len(sys.argv) < 3:
-        print(f"Usage: python {sys.argv[0]} <project_id> <pipeline_id> [--json]")
-        print(f"Example: python {sys.argv[0]} 77636114 2351096171")
+        print(f"Usage: python {sys.argv[0]} <project_id> <pipeline_id> [--json] [--pdf [file.pdf]]")
+        print(f"Example: python {sys.argv[0]} 77636114 2351096171 --pdf report.pdf")
         sys.exit(1)
 
     asyncio.run(main(int(sys.argv[1]), int(sys.argv[2])))

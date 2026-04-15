@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Security Report — {{ project_name }}</title>
+  <style>
+    /* =========================================================
+       CUSTOMIZATION GUIDE
+       =========================================================
+       Change colors  → edit the values in the :root block below
+       Change fonts   → edit font-family in body{}
+       Add a logo     → replace the <div class="logo"> block in
+                        the header section with an <img> tag
+       Add/remove     → edit the HTML sections directly; each
+       sections         section is clearly commented
+       ========================================================= */
+
+    :root {
+      --color-primary:    #1a1a2e;   /* header background            */
+      --color-accent:     #e94560;   /* accent / section borders     */
+      --color-critical:   #d32f2f;   /* CRITICAL risk badge          */
+      --color-high:       #f57c00;   /* HIGH risk badge              */
+      --color-medium:     #fbc02d;   /* MEDIUM risk badge            */
+      --color-low:        #388e3c;   /* LOW risk badge               */
+      --color-info:       #1976d2;   /* INFO risk badge              */
+      --color-bg:         #f5f5f5;   /* page background              */
+      --color-card:       #ffffff;   /* card / table background      */
+      --color-text:       #212121;   /* primary text                 */
+      --color-muted:      #757575;   /* secondary / muted text       */
+      --color-border:     #e0e0e0;   /* table / card borders         */
+    }
+
+    /* ----- Page layout ----- */
+    @page {
+      size: A4;
+      margin: 20mm 15mm 20mm 15mm;
+    }
+
+    body {
+      font-family: Helvetica, Arial, sans-serif;
+      font-size: 10pt;
+      color: var(--color-text);
+      background: var(--color-bg);
+      margin: 0;
+      padding: 0;
+    }
+
+    /* ----- Header ----- */
+    .header {
+      background: var(--color-primary);
+      color: #ffffff;
+      padding: 18px 24px;
+      margin-bottom: 20px;
+    }
+
+    .header .logo {
+      font-size: 22pt;
+      font-weight: bold;
+      letter-spacing: 2px;
+      /* Replace with an <img> tag for a real logo:
+         <img src="logo.png" style="height:40px;" />        */
+    }
+
+    .header .subtitle {
+      font-size: 9pt;
+      color: #b0b0c0;
+      margin-top: 4px;
+    }
+
+    .header .meta {
+      margin-top: 10px;
+      font-size: 9pt;
+      color: #d0d0e0;
+    }
+
+    .header .meta span {
+      margin-right: 24px;
+    }
+
+    /* ----- Section titles ----- */
+    .section-title {
+      font-size: 13pt;
+      font-weight: bold;
+      color: var(--color-primary);
+      border-left: 4px solid var(--color-accent);
+      padding-left: 10px;
+      margin: 24px 0 10px 0;
+    }
+
+    /* ----- Executive summary table ----- */
+    .summary-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 20px;
+      background: var(--color-card);
+    }
+
+    .summary-table th {
+      background: var(--color-primary);
+      color: #ffffff;
+      padding: 8px 12px;
+      text-align: left;
+      font-size: 9pt;
+    }
+
+    .summary-table td {
+      padding: 7px 12px;
+      border-bottom: 1px solid var(--color-border);
+      font-size: 9pt;
+    }
+
+    .summary-table tr:nth-child(even) td {
+      background: #f9f9f9;
+    }
+
+    /* ----- Risk badges ----- */
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 3px;
+      font-weight: bold;
+      font-size: 8pt;
+      color: #ffffff;
+      text-transform: uppercase;
+    }
+
+    .badge-critical { background: var(--color-critical); }
+    .badge-high     { background: var(--color-high);     }
+    .badge-medium   { background: var(--color-medium); color: #333; }
+    .badge-low      { background: var(--color-low);      }
+    .badge-info     { background: var(--color-info);     }
+
+    /* ----- Scan result cards ----- */
+    .card {
+      background: var(--color-card);
+      border: 1px solid var(--color-border);
+      border-radius: 4px;
+      padding: 14px 16px;
+      margin-bottom: 16px;
+      page-break-inside: avoid;
+    }
+
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+
+    .card-title {
+      font-size: 11pt;
+      font-weight: bold;
+      color: var(--color-primary);
+    }
+
+    .card-meta {
+      font-size: 8pt;
+      color: var(--color-muted);
+      margin-bottom: 8px;
+    }
+
+    /* ----- Findings table inside a card ----- */
+    .findings-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 10px;
+    }
+
+    .findings-table th {
+      background: #eeeeee;
+      font-size: 8pt;
+      padding: 5px 8px;
+      text-align: left;
+      border-bottom: 2px solid var(--color-border);
+    }
+
+    .findings-table td {
+      font-size: 8pt;
+      padding: 5px 8px;
+      border-bottom: 1px solid var(--color-border);
+      vertical-align: top;
+    }
+
+    /* ----- LLM analysis box ----- */
+    .llm-box {
+      background: #e8f4fd;
+      border-left: 4px solid var(--color-info);
+      padding: 10px 14px;
+      margin-top: 12px;
+      font-size: 9pt;
+      color: #1a1a2e;
+    }
+
+    .llm-box .llm-label {
+      font-weight: bold;
+      margin-bottom: 4px;
+      color: var(--color-info);
+      font-size: 8pt;
+      text-transform: uppercase;
+    }
+
+    /* ----- Recommendations list ----- */
+    .rec-list {
+      padding-left: 16px;
+      margin: 6px 0;
+    }
+
+    .rec-list li {
+      font-size: 9pt;
+      margin-bottom: 3px;
+    }
+
+    /* ----- Footer ----- */
+    .footer {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      font-size: 7pt;
+      color: var(--color-muted);
+      border-top: 1px solid var(--color-border);
+      padding: 4px 15mm;
+      background: var(--color-bg);
+    }
+
+    /* ----- Page break helpers ----- */
+    .page-break { page-break-after: always; }
+    .no-break   { page-break-inside: avoid; }
+  </style>
+</head>
+<body>
+
+  <!-- =====================================================
+       HEADER
+       Customize: change .logo text, add <img> for a logo,
+       edit .subtitle or add/remove .meta fields.
+       ===================================================== -->
+  <div class="header">
+    <div class="logo">&#128737; SECURITY REPORT</div>
+    <div class="subtitle">AI Observability Platform — CI/CD Pipeline Analysis</div>
+    <div class="meta">
+      <span><strong>Project:</strong> {{ project_name }}</span>
+      <span><strong>Pipeline:</strong> #{{ pipeline_id }}</span>
+      <span><strong>Generated:</strong> {{ generated_at }}</span>
+    </div>
+  </div>
+
+  <!-- =====================================================
+       EXECUTIVE SUMMARY
+       One row per scan result — quick risk overview.
+       ===================================================== -->
+  <div class="section-title">Executive Summary</div>
+
+  <table class="summary-table">
+    <thead>
+      <tr>
+        <th>Job</th>
+        <th>Scan Type</th>
+        <th>Risk Level</th>
+        <th>Total Findings</th>
+        <th>Critical</th>
+        <th>High</th>
+        <th>Medium</th>
+        <th>Low</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in results %}
+      <tr>
+        <td>{{ r.job }}</td>
+        <td>{{ r.scan_type | upper }}</td>
+        <td>
+          <span class="badge badge-{{ r.risk_level }}">{{ r.risk_level }}</span>
+        </td>
+        <td>{{ r.findings_total }}</td>
+        <td>{{ r.findings_by_severity.get('critical', r.findings_by_severity.get('CRITICAL', 0)) }}</td>
+        <td>{{ r.findings_by_severity.get('high', r.findings_by_severity.get('HIGH', 0)) }}</td>
+        <td>{{ r.findings_by_severity.get('medium', r.findings_by_severity.get('MEDIUM', 0)) }}</td>
+        <td>{{ r.findings_by_severity.get('low', r.findings_by_severity.get('LOW', 0)) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <!-- =====================================================
+       DETAILED FINDINGS
+       One card per scan result.
+       ===================================================== -->
+  <div class="section-title">Detailed Findings</div>
+
+  {% for r in results %}
+  <div class="card no-break">
+
+    <!-- Card header -->
+    <div class="card-header">
+      <span class="card-title">{{ r.scan_type | upper }} — {{ r.job }}</span>
+      <span class="badge badge-{{ r.risk_level }}">{{ r.risk_level }}</span>
+    </div>
+
+    <div class="card-meta">
+      Stage: {{ r.stage }} &nbsp;|&nbsp; Artifact: {{ r.artifact }} &nbsp;|&nbsp;
+      Findings: {{ r.findings_total }}
+    </div>
+
+    <!-- Summary line -->
+    {% if r.summary %}
+    <p style="margin:4px 0 10px 0; font-size:9pt;">{{ r.summary }}</p>
+    {% endif %}
+
+    <!-- Priority actions table -->
+    {% if r.priority_actions %}
+    <strong style="font-size:9pt;">Priority Actions</strong>
+    <table class="findings-table">
+      <thead>
+        <tr>
+          <th>Severity</th>
+          <th>Title</th>
+          <th>Remediation</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for action in r.priority_actions %}
+        <tr>
+          <td>
+            <span class="badge badge-{{ action.severity | lower }}">
+              {{ action.severity }}
+            </span>
+          </td>
+          <td>{{ action.title }}</td>
+          <td>{{ action.remediation or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+
+    <!-- Recommendations -->
+    {% if r.recommendations %}
+    <strong style="font-size:9pt; display:block; margin-top:10px;">Recommendations</strong>
+    <ul class="rec-list">
+      {% for rec in r.recommendations %}
+      <li>{{ rec }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+
+    <!-- LLM analysis box -->
+    {% if r.llm_analysis %}
+    <div class="llm-box">
+      <div class="llm-label">&#129302; AI Analysis</div>
+      {{ r.llm_analysis }}
+    </div>
+    {% endif %}
+
+  </div>
+  {% endfor %}
+
+  <!-- =====================================================
+       FOOTER
+       Fixed at the bottom of every page.
+       ===================================================== -->
+  <div class="footer">
+    Confidential — Generated by AI Observability Platform &nbsp;|&nbsp;
+    {{ project_name }} / Pipeline #{{ pipeline_id }} &nbsp;|&nbsp; {{ generated_at }}
+  </div>
+
+</body>
+</html>
