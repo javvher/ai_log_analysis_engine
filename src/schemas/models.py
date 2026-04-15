@@ -294,7 +294,7 @@ class GitLabBuild(BaseModel):
     name: str = Field(default="", description="Job name")
     stage: str = Field(default="", description="Pipeline stage")
     status: str = Field(default="", description="Job status (failed, success, etc.)")
-    runner: dict[str, Any] = Field(default_factory=dict)
+    runner: dict[str, Any] | None = Field(default=None)
 
 
 class GitLabObjectAttributes(BaseModel):
