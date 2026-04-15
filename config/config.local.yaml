@@ -19,7 +19,7 @@ elasticsearch:
   max_retries: 3
   retry_on_timeout: true
   index_patterns:
-    - "gitlab-ci-logs-*"
+    - "gitlab-ci-jobs-*"
     - "docker-logs-*"
     - "app-logs-*"
     - "security-scans-*"
@@ -29,7 +29,7 @@ elasticsearch:
   streaming:
     poll_interval_seconds: 10
     batch_size: 50
-    lookback_minutes: 5
+    lookback_minutes: 1440
 
 qdrant:
   host: "localhost"

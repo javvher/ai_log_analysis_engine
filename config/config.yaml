@@ -20,7 +20,7 @@ elasticsearch:
   max_retries: 3
   retry_on_timeout: true
   index_patterns:
-    - "gitlab-ci-logs-*"
+    - "gitlab-ci-jobs-*"
     - "docker-logs-*"
     - "app-logs-*"
     - "security-scans-*"
@@ -92,7 +92,7 @@ analysis:
   # Self-improvement
   self_learning:
     enabled: true
-    min_confidence_to_learn: 0.85
+    min_confidence_to_learn: 0.80
     pattern_review_days: 90
     max_auto_patterns_per_category: 50
 
