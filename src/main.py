@@ -24,7 +24,7 @@ from dotenv import load_dotenv
 
 # Load .env before anything else so all os.environ.get() calls see the values
 load_dotenv(override=False)
-from fastapi import Body, FastAPI, HTTPException, Request, status
+from fastapi import BackgroundTasks, Body, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
@@ -647,43 +647,17 @@ async def get_embedding_stats() -> JSONResponse:
 
 
 # =============================================================================
-# Webhook Endpoint (for GitLab CI integration)
+# Webhook Background Processor
 # =============================================================================
-@app.post("/api/v1/webhook/pipeline", tags=["Webhooks"])
-@limiter.limit("30/minute")
-async def pipeline_webhook(
-    request: Request, payload: GitLabWebhookPayload
-) -> JSONResponse:
-    """
-    Receive GitLab pipeline webhook events.
-
-    For each failed job:
-    1. Fetches the real job trace log from GitLab API (if token is configured)
-    2. Runs the log through the two-tier analysis pipeline
-    3. Checks job artifacts for security reports (Trivy, ZAP, SonarQube)
-    4. Analyzes any security reports found
-
-    Configure in GitLab: Settings → Webhooks → Pipeline events
-    """
-    # Only process failed pipelines
-    pipeline_status = payload.object_attributes.status
-    if pipeline_status != "failed":
-        return JSONResponse(content={"status": "ignored", "reason": "not a failure"})
-
-    pipeline_id = str(payload.object_attributes.id)
-    project_id = payload.project.id
-    project_name = payload.project.path_with_namespace or "unknown"
+async def _process_pipeline_webhook(
+    payload: GitLabWebhookPayload,
+    pipeline_id: str,
+    project_id: int,
+    project_name: str,
+) -> None:
+    """Background task: fetch logs, run analysis, check security artifacts."""
     gl = app_state.gitlab_client
-
-    logger.info(
-        "Pipeline failure webhook received",
-        extra={"pipeline_id": pipeline_id, "project": project_name},
-    )
-
     failed_builds = [b for b in payload.builds if b.status == "failed"]
-
-    results: list[dict[str, Any]] = []
-    security_results: list[dict[str, Any]] = []
 
     for build in failed_builds[:5]:  # Limit to 5 failed jobs
         # -----------------------------------------------------------------
@@ -724,15 +698,16 @@ async def pipeline_webhook(
         if app_state.log_processor:
             result = await app_state.log_processor.analyze_single(log_entry)
             if result:
-                results.append({
-                    "job": build.name,
-                    "stage": build.stage,
-                    "log_fetched": gl is not None and gl.is_configured,
-                    "analysis_id": result.id,
-                    "tier": result.tier.value,
-                    "root_cause": result.root_cause[:200],
-                    "confidence": result.confidence,
-                })
+                logger.info(
+                    "Webhook job analyzed",
+                    extra={
+                        "pipeline_id": pipeline_id,
+                        "job": build.name,
+                        "tier": result.tier.value,
+                        "confidence": result.confidence,
+                        "root_cause": result.root_cause[:200],
+                    },
+                )
 
         # -----------------------------------------------------------------
         # Step 3: Check artifacts for security reports
@@ -753,17 +728,6 @@ async def pipeline_webhook(
                         continue
 
                     analysis = await analyzer.analyze_with_llm(scan_result)
-                    security_results.append({
-                        "job": build.name,
-                        "scan_type": scan_type,
-                        "artifact": filename,
-                        "risk_level": analysis.risk_level.value,
-                        "summary": analysis.summary,
-                        "total_findings": analysis.total_findings,
-                        "priority_actions_count": len(analysis.priority_actions),
-                        "llm_analyzed": bool(analysis.llm_analysis),
-                    })
-
                     logger.info(
                         "Security artifact analyzed",
                         extra={
@@ -778,12 +742,54 @@ async def pipeline_webhook(
                         extra={"scan_type": scan_type, "error": str(exc)},
                     )
 
+
+# =============================================================================
+# Webhook Endpoint (for GitLab CI integration)
+# =============================================================================
+@app.post("/api/v1/webhook/pipeline", tags=["Webhooks"], status_code=202)
+@limiter.limit("30/minute")
+async def pipeline_webhook(
+    request: Request,
+    payload: GitLabWebhookPayload,
+    background_tasks: BackgroundTasks,
+) -> JSONResponse:
+    """
+    Receive GitLab pipeline webhook events.
+
+    Returns 202 Accepted immediately and processes the analysis in the
+    background to avoid GitLab's 10-second webhook timeout.
+
+    Configure in GitLab: Settings → Webhooks → Pipeline events
+    """
+    pipeline_status = payload.object_attributes.status
+    if pipeline_status != "failed":
+        return JSONResponse(
+            status_code=200,
+            content={"status": "ignored", "reason": "not a failure"},
+        )
+
+    pipeline_id = str(payload.object_attributes.id)
+    project_id = payload.project.id
+    project_name = payload.project.path_with_namespace or "unknown"
+
+    logger.info(
+        "Pipeline failure webhook received, queuing background analysis",
+        extra={"pipeline_id": pipeline_id, "project": project_name},
+    )
+
+    background_tasks.add_task(
+        _process_pipeline_webhook,
+        payload,
+        pipeline_id,
+        project_id,
+        project_name,
+    )
+
     return JSONResponse(
+        status_code=202,
         content={
-            "status": "processed",
+            "status": "accepted",
             "pipeline_id": pipeline_id,
-            "gitlab_logs_fetched": gl is not None and gl.is_configured,
-            "analyses": results,
-            "security_analyses": security_results,
-        }
+            "message": "Analysis queued",
+        },
     )
