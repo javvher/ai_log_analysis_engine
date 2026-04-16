@@ -643,9 +643,9 @@ class SecurityAnalyzer:
         # Call Ollama — override settings for security analysis accuracy
         security_options = {**options}
         # Need more tokens for detailed JSON response
-        security_options.setdefault("num_predict", 4096)
-        if security_options["num_predict"] < 4096:
-            security_options["num_predict"] = 4096
+        security_options.setdefault("num_predict", 8192)
+        if security_options["num_predict"] < 8192:
+            security_options["num_predict"] = 8192
         # Lower temperature for factual precision (security needs accuracy, not creativity)
         security_options["temperature"] = 0.1
 
@@ -835,6 +835,7 @@ class SecurityAnalyzer:
             depth = 0
             in_string = False
             escape = False
+            end_pos = None
             for i in range(start, len(content)):
                 c = content[i]
                 if escape:
@@ -853,20 +854,67 @@ class SecurityAnalyzer:
                 elif c == "}":
                     depth -= 1
                     if depth == 0:
-                        candidate = content[start : i + 1]
-                        try:
-                            result = json.loads(candidate)
-                            if isinstance(result, dict):
-                                return result
-                        except json.JSONDecodeError:
-                            # Try fixing trailing commas
-                            cleaned = re.sub(r",\s*([}\]])", r"\1", candidate)
-                            try:
-                                result = json.loads(cleaned)
-                                if isinstance(result, dict):
-                                    return result
-                            except json.JSONDecodeError:
-                                pass
+                        end_pos = i
                         break
+
+            if end_pos is not None:
+                candidate = content[start : end_pos + 1]
+                for attempt in (candidate, re.sub(r",\s*([}\]])", r"\1", candidate)):
+                    try:
+                        result = json.loads(attempt)
+                        if isinstance(result, dict):
+                            return result
+                    except json.JSONDecodeError:
+                        continue
+
+            # Truncated JSON — depth never reached 0, try to repair
+            if end_pos is None and depth > 0:
+                truncated = content[start:]
+                # Close any open string
+                if in_string:
+                    truncated += '"'
+                # Strip trailing comma or partial token
+                truncated = re.sub(r",\s*$", "", truncated)
+                truncated = re.sub(r':\s*$', ': null', truncated)
+                truncated = re.sub(r',\s*"[^"]*$', '', truncated)  # partial key
+                # Fix trailing commas before we close
+                truncated = re.sub(r",\s*([}\]])", r"\1", truncated)
+                # Close all open brackets / braces
+                # Re-scan to find what's still open
+                repair_depth_brace = 0
+                repair_depth_bracket = 0
+                in_str = False
+                esc = False
+                for ch in truncated:
+                    if esc:
+                        esc = False
+                        continue
+                    if ch == '\\':
+                        esc = True
+                        continue
+                    if ch == '"' and not esc:
+                        in_str = not in_str
+                        continue
+                    if in_str:
+                        continue
+                    if ch == '{':
+                        repair_depth_brace += 1
+                    elif ch == '}':
+                        repair_depth_brace -= 1
+                    elif ch == '[':
+                        repair_depth_bracket += 1
+                    elif ch == ']':
+                        repair_depth_bracket -= 1
+                # Strip any trailing comma before closing
+                truncated = truncated.rstrip().rstrip(',')
+                truncated += ']' * max(repair_depth_bracket, 0)
+                truncated += '}' * max(repair_depth_brace, 0)
+                try:
+                    result = json.loads(truncated)
+                    if isinstance(result, dict):
+                        logger.info("Repaired truncated LLM JSON successfully")
+                        return result
+                except json.JSONDecodeError:
+                    pass
 
         return None
