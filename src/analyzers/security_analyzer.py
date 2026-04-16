@@ -641,6 +641,21 @@ class SecurityAnalyzer:
             risk_level = risk_map.get(risk_str.lower(), static_result.risk_level)
 
             priority_actions = llm_data.get("priority_actions", static_result.priority_actions)
+            # Normalize LLM actions to ensure consistent keys
+            if isinstance(priority_actions, list):
+                normalized: list[dict[str, Any]] = []
+                for i, act in enumerate(priority_actions):
+                    if not isinstance(act, dict):
+                        continue
+                    normalized.append({
+                        "priority": act.get("priority", i + 1),
+                        "title": act.get("title", act.get("description", "Unknown")),
+                        "severity": act.get("severity", act.get("risk_level", "medium")),
+                        "description": act.get("description", act.get("title", "")),
+                        "affected_components": act.get("affected_components", []),
+                        "remediation": act.get("remediation", act.get("fix", "")),
+                    })
+                priority_actions = normalized
             recommendations = llm_data.get("recommendations", static_result.recommendations)
             compliance_notes = llm_data.get("compliance_notes", "")
 

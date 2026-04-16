@@ -157,7 +157,20 @@ async def main(project_id: int, pipeline_id: int) -> None:
         sys.exit(1)
 
     base_url = os.environ.get("GITLAB_URL", "https://gitlab.com")
-    analyzer = SecurityAnalyzer()
+
+    # Load config so the analyzer can reach Ollama with the right URL/model
+    config_path = os.environ.get(
+        "CONFIG_PATH",
+        str(Path(__file__).resolve().parent.parent / "config" / "config.yaml"),
+    )
+    try:
+        import yaml as _yaml
+        with open(config_path, "r", encoding="utf-8") as _f:
+            config = _yaml.safe_load(_f) or {}
+    except Exception:
+        config = {}
+
+    analyzer = SecurityAnalyzer(config=config)
 
     async with httpx.AsyncClient(
         base_url=base_url,
@@ -211,11 +224,16 @@ async def main(project_id: int, pipeline_id: int) -> None:
                 print(f"    Summary    : {analysis.summary}")
 
                 if analysis.priority_actions:
-                    print(f"    Top actions:")
+                    print("    Top actions:")
                     for action in analysis.priority_actions[:5]:
-                        print(f"      [{action['severity'].upper()}] {action['title']}")
-                        if action.get("remediation"):
-                            print(f"           → {action['remediation']}")
+                        sev = action.get("severity", action.get("risk_level", "N/A"))
+                        title = action.get("title", action.get("description", "No title"))
+                        if isinstance(sev, str):
+                            sev = sev.upper()
+                        print(f"      [{sev}] {title}")
+                        remediation = action.get("remediation", action.get("fix", ""))
+                        if remediation:
+                            print(f"           → {remediation}")
 
                 if analysis.recommendations:
                     print(f"    Recommendations:")
