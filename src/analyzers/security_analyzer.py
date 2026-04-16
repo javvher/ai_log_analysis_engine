@@ -598,7 +598,13 @@ class SecurityAnalyzer:
             detailed_findings=detailed_findings,
         )
 
-        # Call Ollama
+        # Call Ollama — override num_predict for security analysis
+        # (default 2048 is too low for the detailed JSON response)
+        security_options = {**options}
+        security_options.setdefault("num_predict", 4096)
+        if security_options["num_predict"] < 4096:
+            security_options["num_predict"] = 4096
+
         request_body = {
             "model": model,
             "messages": [
@@ -608,7 +614,7 @@ class SecurityAnalyzer:
             "stream": False,
             "format": "json",
             "keep_alive": keep_alive,
-            "options": options,
+            "options": security_options,
         }
 
         try:

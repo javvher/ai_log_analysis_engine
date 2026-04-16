@@ -18,9 +18,11 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 # Add project root to path so imports work
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -41,18 +43,20 @@ def _format_llm_analysis(raw: str | None) -> str:
     """
     Parse the raw LLM JSON response and return a clean, human-readable summary.
 
-    Handles varied LLM response structures. Falls back to raw text if parsing fails.
+    Handles truncated JSON (common when LLM hits token limit), varied structures,
+    and plain text responses.
     """
     if not raw:
         return ""
 
-    try:
-        data = json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
-        return raw.strip()
-
+    data = _try_parse_json(raw)
     if not isinstance(data, dict):
-        return raw.strip()
+        # Could not parse as JSON at all — return cleaned raw text
+        # Strip any JSON syntax artifacts that make it unreadable
+        cleaned = raw.strip()
+        cleaned = re.sub(r'[{}\[\]"]+', ' ', cleaned)
+        cleaned = re.sub(r'\s{2,}', ' ', cleaned)
+        return cleaned.strip()
 
     parts: list[str] = []
 
@@ -66,30 +70,15 @@ def _format_llm_analysis(raw: str | None) -> str:
     if risk:
         parts.append(f"Risk level: {str(risk).upper()}")
 
-    # 3. Collect all action-like items from any key
+    # 3. Collect all action-like items from any key in the response
     actions: list[dict] = []
-
-    # From priority_actions (list of dicts or strings)
-    pa = data.get("priority_actions", [])
-    if isinstance(pa, list):
-        for item in pa:
-            if isinstance(item, dict):
-                actions.append(item)
-
-    # From total_findings — LLM sometimes nests per-tool action lists here
-    tf = data.get("total_findings", {})
-    if isinstance(tf, dict):
-        for _tool, findings in tf.items():
-            if isinstance(findings, list):
-                for item in findings:
-                    if isinstance(item, dict) and item.get("title"):
-                        actions.append(item)
+    _collect_actions(data, actions)
 
     # Deduplicate by title
     seen_titles: set[str] = set()
     unique_actions: list[dict] = []
     for act in actions:
-        title = str(act.get("title", ""))
+        title = str(act.get("title", act.get("description", "")))
         if title and title not in seen_titles:
             seen_titles.add(title)
             unique_actions.append(act)
@@ -122,6 +111,114 @@ def _format_llm_analysis(raw: str | None) -> str:
         parts.append(f"Compliance: {str(compliance)}")
 
     return "\n".join(parts) if parts else raw.strip()
+
+
+def _collect_actions(obj: Any, actions: list[dict], depth: int = 0) -> None:
+    """Recursively collect action-like dicts from any nested structure."""
+    if depth > 5:
+        return
+    if isinstance(obj, dict):
+        # If this dict looks like an action (has title or description), collect it
+        if obj.get("title") or obj.get("description"):
+            actions.append(obj)
+        else:
+            # Recurse into values
+            for v in obj.values():
+                _collect_actions(v, actions, depth + 1)
+    elif isinstance(obj, list):
+        for item in obj:
+            _collect_actions(item, actions, depth + 1)
+
+
+def _try_parse_json(raw: str) -> dict | None:
+    """Try to parse JSON, including truncated/malformed JSON from LLMs."""
+    text = raw.strip()
+
+    # 1. Direct parse
+    try:
+        result = json.loads(text)
+        if isinstance(result, dict):
+            return result
+    except json.JSONDecodeError:
+        pass
+
+    # 2. Extract from markdown code block
+    match = re.search(r"```(?:json)?\s*\n?(.*?)\n?\s*```", text, re.DOTALL)
+    if match:
+        try:
+            result = json.loads(match.group(1))
+            if isinstance(result, dict):
+                return result
+        except json.JSONDecodeError:
+            pass
+
+    # 3. Find outermost { ... } with proper brace counting
+    start = text.find("{")
+    if start == -1:
+        return None
+
+    depth = 0
+    in_string = False
+    escape_next = False
+    end = -1
+    for i in range(start, len(text)):
+        ch = text[i]
+        if escape_next:
+            escape_next = False
+            continue
+        if ch == "\\":
+            escape_next = True
+            continue
+        if ch == '"':
+            in_string = not in_string
+            continue
+        if in_string:
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                end = i
+                break
+
+    if end != -1:
+        candidate = text[start : end + 1]
+        # Try as-is
+        try:
+            result = json.loads(candidate)
+            if isinstance(result, dict):
+                return result
+        except json.JSONDecodeError:
+            pass
+        # Try fixing trailing commas
+        cleaned = re.sub(r",\s*([}\]])", r"\1", candidate)
+        try:
+            result = json.loads(cleaned)
+            if isinstance(result, dict):
+                return result
+        except json.JSONDecodeError:
+            pass
+
+    # 4. Truncated JSON — try to repair by closing open brackets/braces
+    candidate = text[start:]
+    # Remove trailing incomplete key-value (after last comma or colon)
+    candidate = re.sub(r',\s*"[^"]*"?\s*:?\s*"?[^"{}\[\]]*$', '', candidate)
+    # Count and close open brackets
+    open_braces = candidate.count("{") - candidate.count("}")
+    open_brackets = candidate.count("[") - candidate.count("]")
+    if open_braces > 0 or open_brackets > 0:
+        candidate += "]" * max(0, open_brackets) + "}" * max(0, open_braces)
+        # Fix trailing commas before closing
+        candidate = re.sub(r",\s*([}\]])", r"\1", candidate)
+        try:
+            result = json.loads(candidate)
+            if isinstance(result, dict):
+                return result
+        except json.JSONDecodeError:
+            pass
+
+    return None
 
 
 def generate_pdf_bytes(results: list[dict], project_name: str, pipeline_id: int) -> bytes:
