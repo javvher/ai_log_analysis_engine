@@ -905,16 +905,18 @@ class SecurityAnalyzer:
                 # Close any open string
                 if in_string:
                     truncated += '"'
+                # Strip trailing whitespace-only tail (model got stuck)
+                truncated = truncated.rstrip()
                 # Strip trailing comma or partial token
                 truncated = re.sub(r",\s*$", "", truncated)
                 truncated = re.sub(r':\s*$', ': null', truncated)
                 truncated = re.sub(r',\s*"[^"]*$', '', truncated)  # partial key
-                # Fix trailing commas before we close
+                # Fix trailing commas before closing delimiters
                 truncated = re.sub(r",\s*([}\]])", r"\1", truncated)
-                # Close all open brackets / braces
-                # Re-scan to find what's still open
-                repair_depth_brace = 0
-                repair_depth_bracket = 0
+                truncated = truncated.rstrip().rstrip(',')
+
+                # Build a stack of opening delimiters to close in reverse order
+                opener_stack: list[str] = []
                 in_str = False
                 esc = False
                 for ch in truncated:
@@ -929,18 +931,17 @@ class SecurityAnalyzer:
                         continue
                     if in_str:
                         continue
-                    if ch == '{':
-                        repair_depth_brace += 1
-                    elif ch == '}':
-                        repair_depth_brace -= 1
-                    elif ch == '[':
-                        repair_depth_bracket += 1
-                    elif ch == ']':
-                        repair_depth_bracket -= 1
-                # Strip any trailing comma before closing
-                truncated = truncated.rstrip().rstrip(',')
-                truncated += ']' * max(repair_depth_bracket, 0)
-                truncated += '}' * max(repair_depth_brace, 0)
+                    if ch in ('{', '['):
+                        opener_stack.append(ch)
+                    elif ch in ('}', ']'):
+                        if opener_stack:
+                            opener_stack.pop()
+
+                # Close in reverse order: { → }, [ → ]
+                closer_map = {'{': '}', '[': ']'}
+                suffix = ''.join(closer_map[o] for o in reversed(opener_stack))
+                truncated += suffix
+
                 try:
                     result = json.loads(truncated)
                     unwrapped = _unwrap(result)
