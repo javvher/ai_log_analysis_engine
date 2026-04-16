@@ -626,11 +626,32 @@ class SecurityAnalyzer:
             result_data = response.json()
             content = result_data.get("message", {}).get("content", "")
 
+            if not content:
+                # Try alternative response paths (varies by Ollama version)
+                content = result_data.get("response", "")
+
+            logger.debug(
+                "LLM raw response received",
+                extra={"content_length": len(content), "content_preview": content[:300]},
+            )
+
             # Parse LLM JSON response
             llm_data = self._parse_llm_json(content)
             if not llm_data:
-                logger.warning("Failed to parse LLM response, using static analysis")
-                return static_result
+                logger.warning(
+                    "Failed to parse LLM response as JSON, using raw content as analysis",
+                    extra={"content_preview": content[:500]},
+                )
+                # Still use the LLM text — attach it as llm_analysis on the static result
+                return SecurityAnalysisResult(
+                    scan_type=static_result.scan_type,
+                    risk_level=static_result.risk_level,
+                    summary=static_result.summary,
+                    total_findings=static_result.total_findings,
+                    priority_actions=static_result.priority_actions,
+                    recommendations=static_result.recommendations,
+                    llm_analysis=content,
+                )
 
             # Build result from LLM output, falling back to static for missing fields
             risk_str = llm_data.get("risk_level", static_result.risk_level.value)
@@ -694,10 +715,17 @@ class SecurityAnalyzer:
 
     @staticmethod
     def _parse_llm_json(content: str) -> dict[str, Any] | None:
-        """Parse JSON from LLM response, handling markdown code blocks."""
+        """Parse JSON from LLM response, handling various formats."""
+        if not content or not content.strip():
+            return None
+
+        content = content.strip()
+
         # Direct parse
         try:
-            return json.loads(content)
+            result = json.loads(content)
+            if isinstance(result, dict):
+                return result
         except json.JSONDecodeError:
             pass
 
@@ -705,23 +733,50 @@ class SecurityAnalyzer:
         match = re.search(r"```(?:json)?\s*\n?(.*?)\n?\s*```", content, re.DOTALL)
         if match:
             try:
-                return json.loads(match.group(1))
+                result = json.loads(match.group(1))
+                if isinstance(result, dict):
+                    return result
             except json.JSONDecodeError:
                 pass
 
-        # Find the outermost { ... } by counting braces
+        # Find the outermost { ... } by counting braces (handles deep nesting)
         start = content.find("{")
         if start != -1:
             depth = 0
+            in_string = False
+            escape = False
             for i in range(start, len(content)):
-                if content[i] == "{":
+                c = content[i]
+                if escape:
+                    escape = False
+                    continue
+                if c == "\\":
+                    escape = True
+                    continue
+                if c == '"' and not escape:
+                    in_string = not in_string
+                    continue
+                if in_string:
+                    continue
+                if c == "{":
                     depth += 1
-                elif content[i] == "}":
+                elif c == "}":
                     depth -= 1
                     if depth == 0:
+                        candidate = content[start : i + 1]
                         try:
-                            return json.loads(content[start : i + 1])
+                            result = json.loads(candidate)
+                            if isinstance(result, dict):
+                                return result
                         except json.JSONDecodeError:
-                            break
+                            # Try fixing trailing commas
+                            cleaned = re.sub(r",\s*([}\]])", r"\1", candidate)
+                            try:
+                                result = json.loads(cleaned)
+                                if isinstance(result, dict):
+                                    return result
+                            except json.JSONDecodeError:
+                                pass
+                        break
 
         return None
