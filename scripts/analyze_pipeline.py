@@ -159,10 +159,20 @@ async def main(project_id: int, pipeline_id: int) -> None:
     base_url = os.environ.get("GITLAB_URL", "https://gitlab.com")
 
     # Load config so the analyzer can reach Ollama with the right URL/model
-    config_path = os.environ.get(
-        "CONFIG_PATH",
-        str(Path(__file__).resolve().parent.parent / "config" / "config.yaml"),
-    )
+    # Priority: config.analysis.yaml (for this script) → CONFIG_PATH env var → config.yaml
+    config_dir = Path(__file__).resolve().parent.parent / "config"
+    
+    # Try config.analysis.yaml first (optimized for pipeline analysis)
+    analysis_config = config_dir / "config.analysis.yaml"
+    if analysis_config.exists():
+        config_path = str(analysis_config)
+    else:
+        # Fall back to CONFIG_PATH or config.yaml
+        config_path = os.environ.get(
+            "CONFIG_PATH",
+            str(config_dir / "config.yaml"),
+        )
+    
     try:
         import yaml as _yaml
         with open(config_path, "r", encoding="utf-8") as _f:

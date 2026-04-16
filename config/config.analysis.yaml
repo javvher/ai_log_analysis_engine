@@ -1,0 +1,151 @@
+# =============================================================================
+# Analysis Pipeline Configuration
+# =============================================================================
+# Optimized for the `analyze_pipeline.py` script
+# Uses phi:2.7b (fast, lightweight) instead of neural-chat:7b
+# Run: ollama pull phi:2.7b
+
+service:
+  name: ai-log-analyzer
+  version: "1.0.0"
+  host: "0.0.0.0"
+  port: 8000
+  workers: 4
+  debug: true
+  log_level: "DEBUG"
+
+elasticsearch:
+  hosts:
+    - "http://100.112.28.96:9200"
+  timeout: 30
+  max_retries: 3
+  retry_on_timeout: true
+  index_patterns:
+    - "gitlab-ci-jobs-*"
+    - "docker-logs-*"
+    - "app-logs-*"
+    - "security-scans-*"
+  alert_index: "alerts-ai-analyzer"
+  scroll_size: 100
+  scroll_timeout: "5m"
+  streaming:
+    poll_interval_seconds: 10
+    batch_size: 50
+    lookback_minutes: 1440
+
+qdrant:
+  host: "localhost"
+  port: 6333
+  grpc_port: 6334
+  collection_name: "log_analysis"
+  vector_size: 384
+  distance: "Cosine"
+  timeout: 30
+  hnsw:
+    m: 16
+    ef_construct: 100
+    full_scan_threshold: 10000
+  search:
+    top_k: 5
+    score_threshold: 0.65
+    ef: 128
+
+ollama:
+  base_url: "http://localhost:11434"
+  model: "phi:2.7b"
+  timeout: 60
+  max_retries: 2
+  options:
+    temperature: 0.3
+    num_ctx: 4096
+    num_thread: 12
+    num_predict: 512
+    top_p: 0.9
+    repeat_penalty: 1.1
+  keep_alive: "10m"
+  circuit_breaker:
+    failure_threshold: 5
+    recovery_timeout_seconds: 60
+    half_open_max_calls: 2
+
+embeddings:
+  model_name: "all-MiniLM-L6-v2"
+  cache_size: 10000
+  batch_size: 32
+  device: "cpu"
+
+analysis:
+  tier1:
+    enabled: true
+    confidence_threshold: 0.7
+    max_response_ms: 10
+  tier2:
+    enabled: true
+    confidence_threshold: 0.5
+    max_response_seconds: 10
+    min_similar_cases: 1
+    max_similar_cases: 5
+  self_learning:
+    enabled: true
+    min_confidence_to_learn: 0.85
+    pattern_review_days: 90
+    max_auto_patterns_per_category: 50
+
+alerting:
+  dedup_window_seconds: 300
+  max_alerts_per_minute: 10
+  max_alerts_per_hour: 100
+  severity:
+    critical:
+      delay_seconds: 0
+      channels: ["elasticsearch"]
+    high:
+      delay_seconds: 300
+      channels: ["elasticsearch"]
+    medium:
+      delay_seconds: 900
+      channels: ["elasticsearch"]
+    low:
+      delay_seconds: 86400
+      channels: ["elasticsearch"]
+  grafana:
+    webhook_url: "http://localhost:3000/api/annotations"
+    dashboard_uid: "ai-analyzer"
+  gitlab:
+    url: "https://gitlab.com"
+    default_project_id: 77636114
+    create_issues: true
+    comment_on_mr: true
+
+indexing:
+  startup:
+    enabled: false
+    lookback_days: 30
+    batch_size: 500
+  continuous:
+    interval_minutes: 5
+    batch_size: 100
+
+monitoring:
+  prometheus:
+    enabled: true
+    port: 8000
+    path: "/metrics"
+  health_check:
+    interval_seconds: 30
+    timeout_seconds: 10
+
+security:
+  sanitize_logs: true
+  secret_patterns:
+    - '(?i)(password|passwd|pwd)\s*[=:]\s*\S+'
+    - '(?i)(api[_-]?key|apikey)\s*[=:]\s*\S+'
+    - '(?i)(secret|token)\s*[=:]\s*\S+'
+    - '(?i)(authorization|bearer)\s*[=:]\s*\S+'
+    - '\b[A-Za-z0-9+/]{40,}\b'
+    - 'glpat-[A-Za-z0-9_-]{20,}'
+    - 'hvs\.[A-Za-z0-9_-]{20,}'
+  rate_limit:
+    requests_per_minute: 60
+    burst: 10
+  max_log_size_bytes: 1048576
