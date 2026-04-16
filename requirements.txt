@@ -48,7 +48,7 @@ python-dotenv==1.0.1
 bleach==6.2.0
 
 # PDF report generation (analyze_pipeline.py)
-xhtml2pdf==0.2.16
+weasyprint>=62.0
 jinja2>=3.1.0
 
 # Testing

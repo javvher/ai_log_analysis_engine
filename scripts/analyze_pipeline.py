@@ -37,42 +37,63 @@ from src.analyzers.security_analyzer import SecurityAnalyzer
 _TEMPLATE_PATH = Path(__file__).parent / "security_report_template.html"
 
 
-def generate_pdf(results: list[dict], output_path: str, project_name: str, pipeline_id: int) -> None:
+def generate_pdf_bytes(results: list[dict], project_name: str, pipeline_id: int) -> bytes:
     """
-    Render the Jinja2 HTML template and convert it to a PDF file.
+    Render the Jinja2 HTML template and return the PDF as bytes.
+
+    Can be used both by the CLI (write to file) and by the API (return as download).
 
     Customize the output by editing:
         scripts/security_report_template.html  ← layout + CSS
     """
-    try:
-        from jinja2 import Environment, FileSystemLoader, select_autoescape
-        from xhtml2pdf import pisa
-    except ImportError as exc:
-        print(f"\nERROR: Missing PDF dependency — {exc}")
-        print("Run:  pip install xhtml2pdf jinja2")
-        sys.exit(1)
+    import base64
+    from jinja2 import Environment, FileSystemLoader, select_autoescape
+    from weasyprint import HTML
+
+    template_dir = _TEMPLATE_PATH.parent.resolve()
+
+    # Embed the logo as a base64 data URI
+    logo_path = template_dir / "sopralogo.png"
+    if logo_path.exists():
+        logo_b64 = base64.b64encode(logo_path.read_bytes()).decode()
+        logo_src = f"data:image/png;base64,{logo_b64}"
+    else:
+        logo_src = ""
 
     env = Environment(
-        loader=FileSystemLoader(str(_TEMPLATE_PATH.parent)),
+        loader=FileSystemLoader(str(template_dir)),
         autoescape=select_autoescape(["html"]),
     )
     template = env.get_template(_TEMPLATE_PATH.name)
 
     generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    html = template.render(
+    html_string = template.render(
         project_name=project_name,
         pipeline_id=pipeline_id,
         generated_at=generated_at,
         results=results,
+        logo_src=logo_src,
     )
 
-    with open(output_path, "wb") as pdf_file:
-        status = pisa.CreatePDF(html, dest=pdf_file)
+    return HTML(string=html_string, base_url=str(template_dir)).write_pdf()
 
-    if status.err:
-        print(f"\nWARNING: PDF generated with {status.err} error(s) — check {output_path}")
-    else:
+
+def generate_pdf(results: list[dict], output_path: str, project_name: str, pipeline_id: int) -> None:
+    """CLI wrapper: generate PDF and write to disk."""
+    try:
+        pdf_bytes = generate_pdf_bytes(results, project_name, pipeline_id)
+    except ImportError as exc:
+        print(f"\nERROR: Missing PDF dependency — {exc}")
+        print("Run:  pip install weasyprint jinja2")
+        sys.exit(1)
+
+    try:
+        with open(output_path, "wb") as f:
+            f.write(pdf_bytes)
         print(f"\n✓ PDF report saved → {output_path}")
+    except Exception as exc:
+        print(f"\nERROR: PDF generation failed — {exc}")
+        sys.exit(1)
 
 # Same artifact filenames as gitlab_client.py
 SECURITY_ARTIFACT_FILES: dict[str, str] = {
@@ -229,7 +250,7 @@ async def main(project_id: int, pipeline_id: int) -> None:
             print(f"  Analyzed {total_artifacts} security artifact(s)")
             for r in all_results:
                 print(f"    {r['job']}: {r['scan_type']} → {r['risk_level'].upper()} "
-                      f"({sum(r['total_findings'].values())} findings)")
+                      f"({r['findings_total']} findings)")
         print(f"{'='*60}\n")
 
         # 4. Optionally dump JSON
@@ -244,11 +265,26 @@ async def main(project_id: int, pipeline_id: int) -> None:
         # 5. Optionally generate PDF
         if "--pdf" in sys.argv:
             idx = sys.argv.index("--pdf")
-            pdf_path = sys.argv[idx + 1] if idx + 1 < len(sys.argv) and not sys.argv[idx + 1].startswith("--") else f"security_report_{pipeline_id}.pdf"
+            explicit = (
+                sys.argv[idx + 1]
+                if idx + 1 < len(sys.argv) and not sys.argv[idx + 1].startswith("--")
+                else None
+            )
+            if explicit:
+                pdf_path = explicit
+            else:
+                # Default to the user's Downloads folder
+                downloads = Path.home() / "Downloads"
+                downloads.mkdir(parents=True, exist_ok=True)
+                pdf_path = str(downloads / f"security_report_{pipeline_id}.pdf")
+
             if total_artifacts == 0:
                 print("\nNo artifacts found — skipping PDF generation.")
             else:
                 generate_pdf(all_results, pdf_path, project_name=f"project-{project_id}", pipeline_id=pipeline_id)
+                # Auto-open the PDF in the default viewer
+                import webbrowser
+                webbrowser.open(str(Path(pdf_path).resolve()))
 
 
 if __name__ == "__main__":

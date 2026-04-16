@@ -49,6 +49,7 @@ from src.schemas.models import (
     HealthResponse,
     LogEntry,
     SecurityAnalyzeRequest,
+    SecurityReportRequest,
     StatsResponse,
 )
 from src.storage.elasticsearch_client import ElasticsearchClient
@@ -503,6 +504,94 @@ async def analyze_security_scan(
     analysis = await analyzer.analyze_with_llm(scan_result)
 
     return JSONResponse(content=analysis.model_dump(mode="json"))
+
+
+@app.post("/api/v1/report/security/pdf", tags=["Security"])
+@limiter.limit("10/minute")
+async def download_security_report(
+    request: Request, body: SecurityReportRequest
+) -> Response:
+    """
+    Analyze a security scan and return the report as a downloadable PDF.
+
+    The response is a PDF file with Content-Disposition: attachment,
+    so the browser will download it directly.
+    """
+    if not app_state.security_analyzer:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Service not ready",
+        )
+
+    analyzer = app_state.security_analyzer
+
+    # Parse based on scan type
+    if body.scan_type.value == "trivy":
+        scan_result = analyzer.parse_trivy_report(body.report_content)
+    elif body.scan_type.value == "owasp_zap":
+        scan_result = analyzer.parse_zap_report(body.report_content, body.format)
+    elif body.scan_type.value == "sonarqube":
+        scan_result = analyzer.parse_sonarqube_report(body.report_content)
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported scan type: {body.scan_type}",
+        )
+
+    # Aggregate and analyze
+    analysis = await analyzer.analyze_with_llm(scan_result)
+
+    # Build results list for the PDF template
+    results = [{
+        "job": body.target,
+        "stage": "security",
+        "scan_type": body.scan_type.value,
+        "artifact": f"{body.scan_type.value}-report.{body.format}",
+        "risk_level": analysis.risk_level.value,
+        "findings_total": (
+            sum(analysis.total_findings.values())
+            if isinstance(analysis.total_findings, dict)
+            else analysis.total_findings
+        ),
+        "findings_by_severity": (
+            analysis.total_findings
+            if isinstance(analysis.total_findings, dict)
+            else {}
+        ),
+        "summary": analysis.summary,
+        "priority_actions": analysis.priority_actions,
+        "recommendations": analysis.recommendations,
+        "llm_analysis": analysis.llm_analysis,
+    }]
+
+    # Generate PDF in memory
+    try:
+        from scripts.analyze_pipeline import generate_pdf_bytes
+
+        pdf_bytes = generate_pdf_bytes(
+            results,
+            project_name=body.project_name,
+            pipeline_id=body.pipeline_id,
+        )
+    except ImportError:
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail="PDF generation requires weasyprint and jinja2. "
+                   "Install with: pip install weasyprint jinja2",
+        )
+    except Exception as exc:
+        logger.error("PDF generation failed", extra={"error": str(exc)})
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="PDF generation failed",
+        )
+
+    filename = f"security_report_{body.pipeline_id}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.post("/api/v1/analyze/batch", tags=["Analysis"])

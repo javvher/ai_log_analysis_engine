@@ -264,6 +264,16 @@ class SecurityAnalyzeRequest(BaseModel):
     format: str = Field(default="json", pattern="^(json|html|xml)$")
 
 
+class SecurityReportRequest(BaseModel):
+    """API request to generate a downloadable security PDF report."""
+    scan_type: ScanType
+    report_content: str = Field(..., min_length=1)
+    target: str = Field(default="unknown")
+    format: str = Field(default="json", pattern="^(json|html|xml)$")
+    project_name: str = Field(default="unknown")
+    pipeline_id: int = Field(default=0)
+
+
 class HealthResponse(BaseModel):
     """Health check response."""
     status: str = "healthy"
