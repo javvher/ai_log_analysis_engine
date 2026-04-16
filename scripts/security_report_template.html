@@ -557,7 +557,7 @@
         {% if r.llm_analysis %}
         <div class="ai-box">
           <div class="ai-label">Analyse IA</div>
-          <div class="ai-text">{{ r.llm_analysis }}</div>
+          <div class="ai-text">{{ r.llm_analysis | e | replace('\n', '<br>') }}</div>
         </div>
         {% endif %}
       </div>

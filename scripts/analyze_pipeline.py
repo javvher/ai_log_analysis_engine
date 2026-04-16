@@ -37,6 +37,64 @@ from src.analyzers.security_analyzer import SecurityAnalyzer
 _TEMPLATE_PATH = Path(__file__).parent / "security_report_template.html"
 
 
+def _format_llm_analysis(raw: str | None) -> str:
+    """
+    Parse the raw LLM JSON response and return a clean, human-readable summary.
+
+    Falls back to the raw text if parsing fails.
+    """
+    if not raw:
+        return ""
+
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        # Not valid JSON — return the raw text trimmed
+        return raw.strip()
+
+    parts: list[str] = []
+
+    # Summary / executive summary
+    summary = data.get("summary") or data.get("executive_summary") or ""
+    if summary:
+        parts.append(summary)
+
+    # Risk level
+    risk = data.get("risk_level") or data.get("overall_risk") or ""
+    if risk:
+        parts.append(f"Risk level: {risk.upper()}")
+
+    # Priority actions
+    actions = data.get("priority_actions", [])
+    if isinstance(actions, list) and actions:
+        parts.append("Priority actions:")
+        for i, act in enumerate(actions[:5], 1):
+            if isinstance(act, dict):
+                sev = act.get("severity", act.get("risk_level", ""))
+                title = act.get("title", act.get("description", ""))
+                remediation = act.get("remediation", act.get("fix", ""))
+                line = f"  {i}. [{sev.upper()}] {title}" if sev else f"  {i}. {title}"
+                if remediation:
+                    line += f"\n     → {remediation}"
+                parts.append(line)
+            elif isinstance(act, str):
+                parts.append(f"  {i}. {act}")
+
+    # Recommendations
+    recs = data.get("recommendations", [])
+    if isinstance(recs, list) and recs:
+        parts.append("Recommendations:")
+        for rec in recs[:5]:
+            parts.append(f"  • {rec}")
+
+    # Compliance notes
+    compliance = data.get("compliance_notes") or ""
+    if compliance:
+        parts.append(f"Compliance: {compliance}")
+
+    return "\n".join(parts) if parts else raw.strip()
+
+
 def generate_pdf_bytes(results: list[dict], project_name: str, pipeline_id: int) -> bytes:
     """
     Render the Jinja2 HTML template and return the PDF as bytes.
@@ -255,7 +313,7 @@ async def main(project_id: int, pipeline_id: int) -> None:
                     "summary": analysis.summary,
                     "priority_actions": analysis.priority_actions,
                     "recommendations": analysis.recommendations,
-                    "llm_analysis": analysis.llm_analysis,
+                    "llm_analysis": _format_llm_analysis(analysis.llm_analysis),
                 })
 
         # 3. Summary
