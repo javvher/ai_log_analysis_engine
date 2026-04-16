@@ -646,6 +646,10 @@ class SecurityAnalyzer:
         security_options.setdefault("num_predict", 8192)
         if security_options["num_predict"] < 8192:
             security_options["num_predict"] = 8192
+        # Ensure context window is large enough for prompt + response
+        security_options.setdefault("num_ctx", 32768)
+        if security_options["num_ctx"] < 16384:
+            security_options["num_ctx"] = 16384
         # Lower temperature for factual precision (security needs accuracy, not creativity)
         security_options["temperature"] = 0.1
 
@@ -687,6 +691,12 @@ class SecurityAnalyzer:
                 extra={"content_length": len(content), "content_preview": content[:300]},
             )
 
+            # --- Debug: print raw LLM content for troubleshooting ---
+            print(f"\n    [DEBUG] LLM response length: {len(content)} chars")
+            print(f"    [DEBUG] LLM response preview: {content[:500]}")
+            if len(content) > 500:
+                print(f"    [DEBUG] LLM response tail:    ...{content[-200:]}")
+
             # Parse LLM JSON response
             llm_data = self._parse_llm_json(content)
             if not llm_data:
@@ -694,6 +704,7 @@ class SecurityAnalyzer:
                     "Failed to parse LLM response as JSON, using raw content as analysis",
                     extra={"content_preview": content[:500]},
                 )
+                print(f"    [DEBUG] FULL LLM response:\n{content}")
                 # Still use the LLM text — attach it as llm_analysis on the static result
                 return SecurityAnalysisResult(
                     scan_type=static_result.scan_type,
@@ -811,21 +822,41 @@ class SecurityAnalyzer:
 
         content = content.strip()
 
-        # Direct parse
+        # Helper: unwrap common LLM wrapping patterns
+        def _unwrap(obj: Any) -> dict[str, Any] | None:
+            if isinstance(obj, dict):
+                # Direct dict — return as-is
+                return obj
+            if isinstance(obj, list) and obj:
+                # Array of dicts — return the first dict
+                for item in obj:
+                    if isinstance(item, dict):
+                        return item
+            if isinstance(obj, dict):
+                # Check for single-key wrapper: {"result": {...}}, {"response": {...}}, etc.
+                if len(obj) == 1:
+                    inner = next(iter(obj.values()))
+                    if isinstance(inner, dict):
+                        return inner
+            return None
+
+        # 1. Direct parse
         try:
             result = json.loads(content)
-            if isinstance(result, dict):
-                return result
+            unwrapped = _unwrap(result)
+            if unwrapped is not None:
+                return unwrapped
         except json.JSONDecodeError:
             pass
 
-        # JSON in markdown code block
+        # 2. JSON in markdown code block
         match = re.search(r"```(?:json)?\s*\n?(.*?)\n?\s*```", content, re.DOTALL)
         if match:
             try:
-                result = json.loads(match.group(1))
-                if isinstance(result, dict):
-                    return result
+                result = json.loads(match.group(1).strip())
+                unwrapped = _unwrap(result)
+                if unwrapped is not None:
+                    return unwrapped
             except json.JSONDecodeError:
                 pass
 
@@ -862,8 +893,9 @@ class SecurityAnalyzer:
                 for attempt in (candidate, re.sub(r",\s*([}\]])", r"\1", candidate)):
                     try:
                         result = json.loads(attempt)
-                        if isinstance(result, dict):
-                            return result
+                        unwrapped = _unwrap(result)
+                        if unwrapped is not None:
+                            return unwrapped
                     except json.JSONDecodeError:
                         continue
 
@@ -911,9 +943,10 @@ class SecurityAnalyzer:
                 truncated += '}' * max(repair_depth_brace, 0)
                 try:
                     result = json.loads(truncated)
-                    if isinstance(result, dict):
+                    unwrapped = _unwrap(result)
+                    if unwrapped is not None:
                         logger.info("Repaired truncated LLM JSON successfully")
-                        return result
+                        return unwrapped
                 except json.JSONDecodeError:
                     pass
 

@@ -53,13 +53,13 @@ qdrant:
 ollama:
   base_url: "http://localhost:11434"
   model: "phi:2.7b"
-  timeout: 60
+  timeout: 120
   max_retries: 2
   options:
     temperature: 0.3
-    num_ctx: 4096
+    num_ctx: 32768
     num_thread: 12
-    num_predict: 512
+    num_predict: 4096
     top_p: 0.9
     repeat_penalty: 1.1
   keep_alive: "10m"
