@@ -88,24 +88,25 @@ security_analysis:
 
     RESPONSE FORMAT (JSON):
     {{
-      "summary": "Executive summary referencing specific CVEs and affected components",
-      "risk_level": "critical|high|medium|low",
+      "summary": "2 HIGH vulnerabilities found in spring-boot (CVE-2026-22731, CVE-2026-22733) requiring upgrade to 3.5.12",
+      "risk_level": "high",
       "priority_actions": [
         {{
           "priority": 1,
-          "title": "Short action title with CVE ID",
-          "severity": "critical|high|medium|low",
-          "description": "Detailed description of the vulnerability and its impact",
-          "affected_components": ["package:version"],
-          "remediation": "Exact step-by-step fix with specific versions, commands, or config changes",
-          "estimated_effort": "time estimate"
+          "title": "Fix CVE-2026-22731 in spring-boot-starter-parent",
+          "severity": "high",
+          "description": "Authentication bypass via misconfigured Health Group additional path allows unauthorized access to actuator endpoints",
+          "affected_components": ["org.springframework.boot:spring-boot-starter-parent:3.4.1"],
+          "remediation": "In pom.xml, update spring-boot-starter-parent from 3.4.1 to 3.5.12. Run: mvn versions:update-parent -DparentVersion=3.5.12",
+          "estimated_effort": "30 minutes"
         }}
       ],
-      "recommendations": ["list of specific, actionable recommendations for THIS project"],
-      "compliance_notes": "OWASP Top 10 and CWE references for the findings"
+      "recommendations": ["Pin spring-boot-starter-parent to 3.5.12 in pom.xml and run mvn verify"],
+      "compliance_notes": "CVE-2026-22731 maps to CWE-287 (Improper Authentication), OWASP A07:2021 Identification and Authentication Failures"
     }}
 
     IMPORTANT: Do NOT include a "total_findings" field — that is computed separately.
+    The example above uses PLACEHOLDER values — you MUST replace them with real data from the findings.
     Focus your token budget on detailed, accurate priority_actions and recommendations.
 
   user_template: |

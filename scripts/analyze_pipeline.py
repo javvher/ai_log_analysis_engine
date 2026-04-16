@@ -39,62 +39,37 @@ from src.analyzers.security_analyzer import SecurityAnalyzer
 _TEMPLATE_PATH = Path(__file__).parent / "security_report_template.html"
 
 
-def _format_llm_analysis(raw: str | None) -> str:
+def _build_llm_extra(analysis: Any) -> str:
     """
-    Extract ONLY supplementary LLM insights not already shown in the
-    structured template sections (summary, priority_actions, recommendations).
+    Build the 'Analyse IA' box content from the PROCESSED result object.
 
-    Returns compliance notes, estimated efforts, and any extra context
-    the LLM provided beyond the standard fields.
+    Only includes supplementary info not already shown in the structured sections
+    (summary callout, actions table, recommendations list).
+    Uses the corrected/cross-referenced data, NOT the raw LLM JSON.
     """
-    if not raw:
-        return ""
-
-    data = _try_parse_json(raw)
-    if not isinstance(data, dict):
-        # Could not parse — this means the structured sections used static data,
-        # so the raw LLM text IS the supplementary content. Clean it up.
-        cleaned = raw.strip()
-        cleaned = re.sub(r'[{}\[\]"]+', ' ', cleaned)
-        cleaned = re.sub(r'\s{2,}', ' ', cleaned)
-        return cleaned.strip()
-
-    # If we parsed successfully, the structured sections already show:
-    #   - summary (in the callout box)
-    #   - priority_actions (in the actions table)
-    #   - recommendations (in the rec list)
-    # So we only extract what's NOT already rendered.
-
     parts: list[str] = []
 
-    # 1. Compliance notes — never shown in other sections
-    compliance = data.get("compliance_notes") or ""
-    if compliance:
-        parts.append(f"Compliance: {str(compliance)}")
+    # 1. Compliance notes — only field never rendered elsewhere
+    if hasattr(analysis, "compliance_notes") and analysis.compliance_notes:
+        parts.append(f"Compliance: {analysis.compliance_notes}")
 
-    # 2. Estimated effort per action (the table doesn't show this)
-    actions: list[dict] = []
-    _collect_actions(data, actions)
-    efforts = []
-    for act in actions:
-        title = act.get("title", act.get("description", ""))
-        effort = act.get("estimated_effort", "")
-        if title and effort:
-            efforts.append(f"  • {title}: {effort}")
-    if efforts:
-        parts.append("Estimated efforts:")
-        parts.extend(efforts)
+    # 2. Estimated effort per action (actions table doesn't show this)
+    if analysis.priority_actions:
+        efforts = []
+        for act in analysis.priority_actions:
+            if not isinstance(act, dict):
+                continue
+            title = act.get("title", "")
+            effort = act.get("estimated_effort", "")
+            if title and effort:
+                efforts.append(f"  • {title}: {effort}")
+        if efforts:
+            parts.append("Estimated effort:")
+            parts.extend(efforts)
 
-    # 3. Any extra top-level string fields the LLM added beyond the standard ones
-    standard_keys = {
-        "summary", "executive_summary", "risk_level", "overall_risk",
-        "total_findings", "priority_actions", "recommendations",
-        "compliance_notes",
-    }
-    for key, value in data.items():
-        if key not in standard_keys and isinstance(value, str) and value.strip():
-            label = key.replace("_", " ").capitalize()
-            parts.append(f"{label}: {value}")
+    # 3. If LLM was used but we have nothing supplementary, say so briefly
+    if not parts and analysis.llm_analysis:
+        return "Analysis enhanced by AI — all findings shown in the sections above."
 
     return "\n".join(parts) if parts else ""
 
@@ -435,7 +410,7 @@ async def main(project_id: int, pipeline_id: int) -> None:
                     "summary": analysis.summary,
                     "priority_actions": analysis.priority_actions,
                     "recommendations": analysis.recommendations,
-                    "llm_analysis": _format_llm_analysis(analysis.llm_analysis),
+                    "llm_analysis": _build_llm_extra(analysis),
                 })
 
         # 3. Summary
