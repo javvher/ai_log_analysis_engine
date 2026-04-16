@@ -41,7 +41,7 @@ def _format_llm_analysis(raw: str | None) -> str:
     """
     Parse the raw LLM JSON response and return a clean, human-readable summary.
 
-    Falls back to the raw text if parsing fails.
+    Handles varied LLM response structures. Falls back to raw text if parsing fails.
     """
     if not raw:
         return ""
@@ -49,48 +49,77 @@ def _format_llm_analysis(raw: str | None) -> str:
     try:
         data = json.loads(raw)
     except (json.JSONDecodeError, TypeError):
-        # Not valid JSON — return the raw text trimmed
+        return raw.strip()
+
+    if not isinstance(data, dict):
         return raw.strip()
 
     parts: list[str] = []
 
-    # Summary / executive summary
+    # 1. Summary
     summary = data.get("summary") or data.get("executive_summary") or ""
     if summary:
-        parts.append(summary)
+        parts.append(str(summary))
 
-    # Risk level
+    # 2. Risk level
     risk = data.get("risk_level") or data.get("overall_risk") or ""
     if risk:
-        parts.append(f"Risk level: {risk.upper()}")
+        parts.append(f"Risk level: {str(risk).upper()}")
 
-    # Priority actions
-    actions = data.get("priority_actions", [])
-    if isinstance(actions, list) and actions:
+    # 3. Collect all action-like items from any key
+    actions: list[dict] = []
+
+    # From priority_actions (list of dicts or strings)
+    pa = data.get("priority_actions", [])
+    if isinstance(pa, list):
+        for item in pa:
+            if isinstance(item, dict):
+                actions.append(item)
+
+    # From total_findings — LLM sometimes nests per-tool action lists here
+    tf = data.get("total_findings", {})
+    if isinstance(tf, dict):
+        for _tool, findings in tf.items():
+            if isinstance(findings, list):
+                for item in findings:
+                    if isinstance(item, dict) and item.get("title"):
+                        actions.append(item)
+
+    # Deduplicate by title
+    seen_titles: set[str] = set()
+    unique_actions: list[dict] = []
+    for act in actions:
+        title = str(act.get("title", ""))
+        if title and title not in seen_titles:
+            seen_titles.add(title)
+            unique_actions.append(act)
+
+    if unique_actions:
         parts.append("Priority actions:")
-        for i, act in enumerate(actions[:5], 1):
-            if isinstance(act, dict):
-                sev = act.get("severity", act.get("risk_level", ""))
-                title = act.get("title", act.get("description", ""))
-                remediation = act.get("remediation", act.get("fix", ""))
-                line = f"  {i}. [{sev.upper()}] {title}" if sev else f"  {i}. {title}"
-                if remediation:
-                    line += f"\n     → {remediation}"
-                parts.append(line)
-            elif isinstance(act, str):
-                parts.append(f"  {i}. {act}")
+        for i, act in enumerate(unique_actions[:5], 1):
+            sev = act.get("severity", act.get("risk_level", ""))
+            title = act.get("title", act.get("description", ""))
+            remediation = act.get("remediation", act.get("fix", ""))
+            effort = act.get("estimated_effort", "")
+            line = f"  {i}. [{str(sev).upper()}] {title}" if sev else f"  {i}. {title}"
+            if remediation:
+                line += f"\n     → {remediation}"
+            if effort:
+                line += f" (effort: {effort})"
+            parts.append(line)
 
-    # Recommendations
+    # 4. Recommendations
     recs = data.get("recommendations", [])
     if isinstance(recs, list) and recs:
         parts.append("Recommendations:")
         for rec in recs[:5]:
-            parts.append(f"  • {rec}")
+            if isinstance(rec, str):
+                parts.append(f"  • {rec}")
 
-    # Compliance notes
+    # 5. Compliance notes
     compliance = data.get("compliance_notes") or ""
     if compliance:
-        parts.append(f"Compliance: {compliance}")
+        parts.append(f"Compliance: {str(compliance)}")
 
     return "\n".join(parts) if parts else raw.strip()
 

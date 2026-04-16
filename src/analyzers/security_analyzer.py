@@ -659,11 +659,23 @@ class SecurityAnalyzer:
             recommendations = llm_data.get("recommendations", static_result.recommendations)
             compliance_notes = llm_data.get("compliance_notes", "")
 
+            # Use LLM total_findings only if it looks like a severity count dict,
+            # otherwise keep the static counts (LLM sometimes nests actions here)
+            llm_findings = llm_data.get("total_findings")
+            if (
+                isinstance(llm_findings, dict)
+                and llm_findings
+                and all(isinstance(v, (int, float)) for v in llm_findings.values())
+            ):
+                total_findings = llm_findings
+            else:
+                total_findings = static_result.total_findings
+
             return SecurityAnalysisResult(
                 scan_type=scan_result.scan_type,
                 risk_level=risk_level,
                 summary=llm_data.get("summary", static_result.summary),
-                total_findings=llm_data.get("total_findings", static_result.total_findings),
+                total_findings=total_findings,
                 priority_actions=priority_actions if isinstance(priority_actions, list) else static_result.priority_actions,
                 recommendations=recommendations if isinstance(recommendations, list) else static_result.recommendations,
                 compliance_notes=compliance_notes if isinstance(compliance_notes, str) else "",
