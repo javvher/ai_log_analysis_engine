@@ -41,76 +41,62 @@ _TEMPLATE_PATH = Path(__file__).parent / "security_report_template.html"
 
 def _format_llm_analysis(raw: str | None) -> str:
     """
-    Parse the raw LLM JSON response and return a clean, human-readable summary.
+    Extract ONLY supplementary LLM insights not already shown in the
+    structured template sections (summary, priority_actions, recommendations).
 
-    Handles truncated JSON (common when LLM hits token limit), varied structures,
-    and plain text responses.
+    Returns compliance notes, estimated efforts, and any extra context
+    the LLM provided beyond the standard fields.
     """
     if not raw:
         return ""
 
     data = _try_parse_json(raw)
     if not isinstance(data, dict):
-        # Could not parse as JSON at all — return cleaned raw text
-        # Strip any JSON syntax artifacts that make it unreadable
+        # Could not parse — this means the structured sections used static data,
+        # so the raw LLM text IS the supplementary content. Clean it up.
         cleaned = raw.strip()
         cleaned = re.sub(r'[{}\[\]"]+', ' ', cleaned)
         cleaned = re.sub(r'\s{2,}', ' ', cleaned)
         return cleaned.strip()
 
+    # If we parsed successfully, the structured sections already show:
+    #   - summary (in the callout box)
+    #   - priority_actions (in the actions table)
+    #   - recommendations (in the rec list)
+    # So we only extract what's NOT already rendered.
+
     parts: list[str] = []
 
-    # 1. Summary
-    summary = data.get("summary") or data.get("executive_summary") or ""
-    if summary:
-        parts.append(str(summary))
-
-    # 2. Risk level
-    risk = data.get("risk_level") or data.get("overall_risk") or ""
-    if risk:
-        parts.append(f"Risk level: {str(risk).upper()}")
-
-    # 3. Collect all action-like items from any key in the response
-    actions: list[dict] = []
-    _collect_actions(data, actions)
-
-    # Deduplicate by title
-    seen_titles: set[str] = set()
-    unique_actions: list[dict] = []
-    for act in actions:
-        title = str(act.get("title", act.get("description", "")))
-        if title and title not in seen_titles:
-            seen_titles.add(title)
-            unique_actions.append(act)
-
-    if unique_actions:
-        parts.append("Priority actions:")
-        for i, act in enumerate(unique_actions[:5], 1):
-            sev = act.get("severity", act.get("risk_level", ""))
-            title = act.get("title", act.get("description", ""))
-            remediation = act.get("remediation", act.get("fix", ""))
-            effort = act.get("estimated_effort", "")
-            line = f"  {i}. [{str(sev).upper()}] {title}" if sev else f"  {i}. {title}"
-            if remediation:
-                line += f"\n     → {remediation}"
-            if effort:
-                line += f" (effort: {effort})"
-            parts.append(line)
-
-    # 4. Recommendations
-    recs = data.get("recommendations", [])
-    if isinstance(recs, list) and recs:
-        parts.append("Recommendations:")
-        for rec in recs[:5]:
-            if isinstance(rec, str):
-                parts.append(f"  • {rec}")
-
-    # 5. Compliance notes
+    # 1. Compliance notes — never shown in other sections
     compliance = data.get("compliance_notes") or ""
     if compliance:
         parts.append(f"Compliance: {str(compliance)}")
 
-    return "\n".join(parts) if parts else raw.strip()
+    # 2. Estimated effort per action (the table doesn't show this)
+    actions: list[dict] = []
+    _collect_actions(data, actions)
+    efforts = []
+    for act in actions:
+        title = act.get("title", act.get("description", ""))
+        effort = act.get("estimated_effort", "")
+        if title and effort:
+            efforts.append(f"  • {title}: {effort}")
+    if efforts:
+        parts.append("Estimated efforts:")
+        parts.extend(efforts)
+
+    # 3. Any extra top-level string fields the LLM added beyond the standard ones
+    standard_keys = {
+        "summary", "executive_summary", "risk_level", "overall_risk",
+        "total_findings", "priority_actions", "recommendations",
+        "compliance_notes",
+    }
+    for key, value in data.items():
+        if key not in standard_keys and isinstance(value, str) and value.strip():
+            label = key.replace("_", " ").capitalize()
+            parts.append(f"{label}: {value}")
+
+    return "\n".join(parts) if parts else ""
 
 
 def _collect_actions(obj: Any, actions: list[dict], depth: int = 0) -> None:

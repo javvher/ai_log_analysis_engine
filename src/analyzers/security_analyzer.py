@@ -452,14 +452,32 @@ class SecurityAnalyzer:
 
     @staticmethod
     def _get_remediation(vuln: Vulnerability) -> str:
-        """Generate basic remediation guidance based on vulnerability type."""
-        if vuln.cve_id:
-            return f"Review {vuln.cve_id} and apply the available patch."
-        if vuln.scan_type == ScanType.OWASP_ZAP:
-            return "Review the finding, validate it's not a false positive, and apply the recommended fix."
-        if vuln.scan_type == ScanType.SONARQUBE:
-            return "Review the code quality issue and refactor according to best practices."
-        return "Investigate and apply appropriate remediation."
+        """Generate specific remediation guidance from vulnerability data."""
+        parts: list[str] = []
+
+        if vuln.cve_id and vuln.package_name and vuln.fixed_version:
+            parts.append(
+                f"Upgrade {vuln.package_name} from {vuln.installed_version or 'current'} "
+                f"to {vuln.fixed_version} to fix {vuln.cve_id}."
+            )
+        elif vuln.cve_id and vuln.fixed_version:
+            parts.append(f"Apply fix for {vuln.cve_id}: upgrade to version {vuln.fixed_version}.")
+        elif vuln.cve_id and vuln.package_name:
+            parts.append(f"Review {vuln.cve_id} affecting {vuln.package_name} and apply the available patch.")
+        elif vuln.cve_id:
+            parts.append(f"Review {vuln.cve_id} and apply the available patch.")
+
+        if vuln.url:
+            parts.append(f"See {vuln.url}")
+
+        if not parts:
+            if vuln.scan_type == ScanType.OWASP_ZAP:
+                return "Validate this is not a false positive and apply the recommended fix."
+            if vuln.scan_type == ScanType.SONARQUBE:
+                return "Review the code quality issue and refactor according to best practices."
+            return "Investigate and apply appropriate remediation."
+
+        return " ".join(parts)
 
     @staticmethod
     def _get_recommendations(scan_result: SecurityScanResult) -> list[str]:
@@ -528,23 +546,43 @@ class SecurityAnalyzer:
         detail_lines = []
         for vuln in scan_result.vulnerabilities[:20]:  # Cap at 20 to fit context
             line = f"- [{vuln.severity.value.upper()}] {vuln.title}"
-            if vuln.package_name:
-                line += f" (package: {vuln.package_name}"
-                if vuln.installed_version:
-                    line += f" {vuln.installed_version}"
-                if vuln.fixed_version:
-                    line += f" → fix: {vuln.fixed_version}"
-                line += ")"
             if vuln.cve_id:
                 line += f" [{vuln.cve_id}]"
+            if vuln.package_name:
+                line += f"\n  Package: {vuln.package_name}"
+                if vuln.installed_version:
+                    line += f" (installed: {vuln.installed_version})"
+                if vuln.fixed_version:
+                    line += f" → FIXED IN: {vuln.fixed_version}"
             if vuln.cvss_score is not None:
-                line += f" CVSS: {vuln.cvss_score}"
+                line += f"\n  CVSS: {vuln.cvss_score}"
+            if vuln.url:
+                line += f"\n  Reference: {vuln.url}"
             if vuln.description:
-                line += f"\n  {vuln.description[:150]}"
+                line += f"\n  Description: {vuln.description[:300]}"
             detail_lines.append(line)
-        detailed_findings = "\n".join(detail_lines) if detail_lines else "  No detailed findings"
+        detailed_findings = "\n\n".join(detail_lines) if detail_lines else "  No detailed findings"
 
         return findings_summary, detailed_findings
+
+    @staticmethod
+    def _build_static_context(static_result: SecurityAnalysisResult) -> str:
+        """Build a text summary of the static analysis for the LLM to reference."""
+        lines = [f"Static risk level: {static_result.risk_level.value.upper()}"]
+        if static_result.priority_actions:
+            lines.append("Pre-computed remediation (refine and improve these):")
+            for act in static_result.priority_actions[:5]:
+                sev = act.get("severity", "unknown").upper()
+                title = act.get("title", "")
+                remediation = act.get("remediation", "")
+                cvss = act.get("cvss_score", "")
+                line = f"  - [{sev}] {title}"
+                if cvss:
+                    line += f" (CVSS: {cvss})"
+                if remediation:
+                    line += f"\n    Remediation: {remediation}"
+                lines.append(line)
+        return "\n".join(lines)
 
     async def analyze_with_llm(
         self, scan_result: SecurityScanResult
@@ -590,20 +628,26 @@ class SecurityAnalyzer:
 
         findings_summary, detailed_findings = self._build_findings_text(scan_result)
 
+        # Include static analysis context so the LLM can build on it
+        static_context = self._build_static_context(static_result)
+
         user_prompt = user_template.format(
             scan_type=scan_result.scan_type.value,
             scan_target=scan_result.target,
             scan_date=scan_result.timestamp.isoformat(),
             findings_summary=findings_summary,
             detailed_findings=detailed_findings,
+            static_analysis=static_context,
         )
 
-        # Call Ollama — override num_predict for security analysis
-        # (default 2048 is too low for the detailed JSON response)
+        # Call Ollama — override settings for security analysis accuracy
         security_options = {**options}
+        # Need more tokens for detailed JSON response
         security_options.setdefault("num_predict", 4096)
         if security_options["num_predict"] < 4096:
             security_options["num_predict"] = 4096
+        # Lower temperature for factual precision (security needs accuracy, not creativity)
+        security_options["temperature"] = 0.1
 
         request_body = {
             "model": model,
@@ -618,9 +662,11 @@ class SecurityAnalyzer:
         }
 
         try:
+            # Use higher timeout for security analysis (more context = slower)
+            security_timeout = max(timeout, 120)
             async with httpx.AsyncClient(
                 base_url=ollama_url,
-                timeout=httpx.Timeout(timeout, connect=10.0),
+                timeout=httpx.Timeout(security_timeout, connect=10.0),
             ) as client:
                 logger.info(
                     "Sending security findings to LLM",
@@ -668,19 +714,57 @@ class SecurityAnalyzer:
             risk_level = risk_map.get(risk_str.lower(), static_result.risk_level)
 
             priority_actions = llm_data.get("priority_actions", static_result.priority_actions)
-            # Normalize LLM actions to ensure consistent keys
+            # Normalize LLM actions and cross-reference with source vulnerabilities
+            # to ensure severity and version data are accurate
+            vuln_by_cve: dict[str, Vulnerability] = {}
+            for v in scan_result.vulnerabilities:
+                if v.cve_id:
+                    vuln_by_cve[v.cve_id] = v
+                vuln_by_cve[v.title.lower()] = v
+
             if isinstance(priority_actions, list):
                 normalized: list[dict[str, Any]] = []
                 for i, act in enumerate(priority_actions):
                     if not isinstance(act, dict):
                         continue
+
+                    title = act.get("title", act.get("description", "Unknown"))
+                    remediation = act.get("remediation", act.get("fix", ""))
+                    severity = act.get("severity", act.get("risk_level", "medium"))
+
+                    # Cross-reference: find the matching source vulnerability
+                    matched_vuln = None
+                    for cve, v in vuln_by_cve.items():
+                        if cve in str(title) or cve in str(act.get("description", "")):
+                            matched_vuln = v
+                            break
+                    if not matched_vuln:
+                        # Try matching by component
+                        for comp in act.get("affected_components", []):
+                            for v in scan_result.vulnerabilities:
+                                if v.package_name and v.package_name in str(comp):
+                                    matched_vuln = v
+                                    break
+
+                    if matched_vuln:
+                        # Correct severity from source data (LLM may have downgraded it)
+                        severity = matched_vuln.severity.value
+                        # Enrich remediation if LLM gave generic advice
+                        if matched_vuln.fixed_version and matched_vuln.fixed_version not in str(remediation):
+                            remediation = (
+                                f"Upgrade {matched_vuln.package_name or 'affected package'} "
+                                f"from {matched_vuln.installed_version or 'current'} "
+                                f"to {matched_vuln.fixed_version}. {remediation}"
+                            )
+
                     normalized.append({
                         "priority": act.get("priority", i + 1),
-                        "title": act.get("title", act.get("description", "Unknown")),
-                        "severity": act.get("severity", act.get("risk_level", "medium")),
+                        "title": title,
+                        "severity": severity,
                         "description": act.get("description", act.get("title", "")),
                         "affected_components": act.get("affected_components", []),
-                        "remediation": act.get("remediation", act.get("fix", "")),
+                        "remediation": remediation,
+                        "estimated_effort": act.get("estimated_effort", ""),
                     })
                 priority_actions = normalized
             recommendations = llm_data.get("recommendations", static_result.recommendations)

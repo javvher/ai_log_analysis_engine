@@ -77,32 +77,41 @@ security_analysis:
     RULES:
     - Prioritize vulnerabilities by: exploitability, impact, exposure
     - Consider the specific technology stack (Java/Maven, Docker, GitLab CI)
-    - Provide specific remediation steps, not generic advice
-    - Group related vulnerabilities when possible
+    - YOU MUST reference exact CVE IDs (e.g. CVE-2026-22731) from the findings
+    - YOU MUST reference exact package names and versions from the findings
+    - YOU MUST include exact fixed versions when available (e.g. "Upgrade spring-boot from 3.4.1 to 3.5.12")
+    - DO NOT give generic advice like "update configuration" — always specify WHAT to change and HOW
+    - For each action, the remediation MUST include: the exact command, config change, or dependency update
+    - Group related vulnerabilities when they share the same fix
     - Highlight any critical/high with known exploits (EPSS score)
-    - Consider defense-in-depth strategies
+    - The severity in priority_actions MUST match the original finding severity (critical/high/medium/low)
 
     RESPONSE FORMAT (JSON):
     {{
-      "summary": "Executive summary of security posture",
+      "summary": "Executive summary referencing specific CVEs and affected components",
       "risk_level": "critical|high|medium|low",
-      "total_findings": {{}},
       "priority_actions": [
         {{
           "priority": 1,
-          "title": "action title",
-          "description": "detailed description",
-          "affected_components": ["list"],
-          "remediation": "step-by-step fix",
+          "title": "Short action title with CVE ID",
+          "severity": "critical|high|medium|low",
+          "description": "Detailed description of the vulnerability and its impact",
+          "affected_components": ["package:version"],
+          "remediation": "Exact step-by-step fix with specific versions, commands, or config changes",
           "estimated_effort": "time estimate"
         }}
       ],
-      "recommendations": ["list of general recommendations"],
-      "compliance_notes": "any compliance implications"
+      "recommendations": ["list of specific, actionable recommendations for THIS project"],
+      "compliance_notes": "OWASP Top 10 and CWE references for the findings"
     }}
 
+    IMPORTANT: Do NOT include a "total_findings" field — that is computed separately.
+    Focus your token budget on detailed, accurate priority_actions and recommendations.
+
   user_template: |
-    Analyze these security scan results and provide prioritized remediation guidance:
+    Analyze these security scan results and provide prioritized remediation guidance.
+    IMPORTANT: Use the EXACT CVE IDs, package names, versions, and fixed versions from the findings below.
+    Do NOT give generic advice — every remediation must reference the specific vulnerability data provided.
 
     **Scan Type:** {scan_type}
     **Target:** {scan_target}
@@ -114,8 +123,16 @@ security_analysis:
     **Detailed Findings:**
     {detailed_findings}
 
-    Provide your analysis as JSON following the specified format.
-    Focus on ACTIONABLE remediation priorities.
+    **Pre-computed Static Analysis (use as baseline, improve with your expertise):**
+    {static_analysis}
+
+    INSTRUCTIONS:
+    1. Your summary MUST name the specific CVE IDs and affected packages.
+    2. Each priority_action MUST have severity matching the original finding (e.g. HIGH stays HIGH, not MEDIUM).
+    3. Each remediation MUST say exactly what to upgrade and to what version (e.g. "In pom.xml, update spring-boot-starter-parent from 3.4.1 to 3.5.12").
+    4. If the finding has a fixed_version, your remediation MUST include it.
+    5. Recommendations should be specific to THIS project's stack, not generic security advice.
+    6. Respond ONLY with valid JSON following the specified format.
 
 root_cause_analysis:
   system: |
