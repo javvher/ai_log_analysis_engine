@@ -709,12 +709,19 @@ class SecurityAnalyzer:
             except json.JSONDecodeError:
                 pass
 
-        # Any JSON object in the text
-        match = re.search(r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", content, re.DOTALL)
-        if match:
-            try:
-                return json.loads(match.group(0))
-            except json.JSONDecodeError:
-                pass
+        # Find the outermost { ... } by counting braces
+        start = content.find("{")
+        if start != -1:
+            depth = 0
+            for i in range(start, len(content)):
+                if content[i] == "{":
+                    depth += 1
+                elif content[i] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        try:
+                            return json.loads(content[start : i + 1])
+                        except json.JSONDecodeError:
+                            break
 
         return None
