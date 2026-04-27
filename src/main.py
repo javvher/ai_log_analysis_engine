@@ -55,7 +55,7 @@ from src.schemas.models import (
 from src.storage.elasticsearch_client import ElasticsearchClient
 from src.storage.vector_db import VectorDBClient
 from src.utils.gitlab_client import GitLabClient
-from src.utils.logger import get_logger, new_correlation_id, setup_logging
+from src.utils.logger import get_logger, setup_logging
 from src.utils.metrics import (
     COMPONENT_HEALTH,
     STARTUP_DURATION,
@@ -120,7 +120,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """
     startup_start = time.time()
     log_level = os.environ.get("LOG_LEVEL", "INFO")
-    logger_root = setup_logging(log_level)
+    setup_logging(log_level)
     logger = get_logger("main")
     logger.info("Starting AI Log Analyzer service")
 
@@ -234,10 +234,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             try:
                 await app_state.stream_task
             except asyncio.CancelledError:
-                pass
+                pass  # expected on shutdown
 
         if app_state.log_processor:
-            await app_state.log_processor.stop()
+            app_state.log_processor.stop()
         if app_state.rag_engine:
             await app_state.rag_engine.close()
         if app_state.alert_manager:
@@ -259,7 +259,7 @@ async def _safe_stream(processor: LogProcessor) -> None:
         try:
             await processor.start_streaming()
         except asyncio.CancelledError:
-            break
+            raise
         except Exception as exc:
             logger.error(
                 "Log streaming crashed, restarting in 30s",
@@ -427,8 +427,6 @@ async def analyze_log(request: Request, body: AnalyzeRequest = Body(...)) -> Ana
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Service not ready",
         )
-
-    cid = new_correlation_id()
 
     # Validate input size
     max_size = app_state.config.get("security", {}).get("max_log_size_bytes", 1048576)

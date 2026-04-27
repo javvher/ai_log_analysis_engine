@@ -30,7 +30,7 @@ from src.schemas.models import (
 )
 from src.storage.elasticsearch_client import ElasticsearchClient
 from src.storage.vector_db import VectorDBClient
-from src.utils.logger import get_logger, new_correlation_id
+from src.utils.logger import get_logger
 from src.utils.metrics import (
     ACTIVE_STREAMS,
     ANALYSIS_DURATION,
@@ -158,6 +158,7 @@ class LogProcessor:
 
         except asyncio.CancelledError:
             logger.info("Log stream processing cancelled")
+            raise
         except Exception as exc:
             logger.error("Log stream processing error", extra={"error": str(exc)})
         finally:
@@ -165,7 +166,7 @@ class LogProcessor:
             ACTIVE_STREAMS.dec()
             logger.info("Log stream processing stopped")
 
-    async def stop(self) -> None:
+    def stop(self) -> None:
         """Signal the processing loop to stop gracefully."""
         self._running = False
         self._es_client.stop_streaming()
@@ -218,7 +219,6 @@ class LogProcessor:
         # Process each entry
         for entry in unique_entries:
             try:
-                cid = new_correlation_id()
                 sanitized = self._sanitize_log(entry)
                 result = await self.analyze_single(sanitized)
 
@@ -316,7 +316,7 @@ class LogProcessor:
                 and result.confidence >= self._self_learning.get("min_confidence_to_learn", 0.85)
                 and self._self_learning.get("enabled", True)
             ):
-                await self._try_learn_pattern(result)
+                self._try_learn_pattern(result)
 
             return result
 
@@ -528,7 +528,7 @@ class LogProcessor:
                 extra={"error": str(exc)},
             )
 
-    async def _try_learn_pattern(self, result: AnalysisResult) -> None:
+    def _try_learn_pattern(self, result: AnalysisResult) -> None:
         """
         Attempt to extract a reusable pattern from a high-confidence LLM result.
 

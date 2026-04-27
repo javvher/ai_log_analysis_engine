@@ -30,6 +30,7 @@ from src.schemas.models import (
 from src.storage.elasticsearch_client import ElasticsearchClient
 from src.utils.logger import get_logger
 from src.utils.metrics import (
+    ALERT_FAILURES,
     ALERT_PROCESSING_DURATION,
     ALERTS_DEDUPLICATED,
     ALERTS_RATE_LIMITED,
@@ -404,6 +405,7 @@ class AlertManager:
             )
 
         except Exception as exc:
+            ALERT_FAILURES.labels(channel="grafana").inc()
             logger.error(
                 "Failed to send Grafana alert",
                 extra={"error": str(exc), "alert_id": alert.id},
@@ -467,6 +469,7 @@ class AlertManager:
             ).inc()
 
         except Exception as exc:
+            ALERT_FAILURES.labels(channel="gitlab").inc()
             logger.error(
                 "Failed to send GitLab alert",
                 extra={"error": str(exc), "alert_id": alert.id},
@@ -491,6 +494,7 @@ class AlertManager:
             )
 
         except Exception as exc:
+            ALERT_FAILURES.labels(channel="elasticsearch").inc()
             logger.error(
                 "Failed to store alert in ES",
                 extra={"error": str(exc), "alert_id": alert.id},

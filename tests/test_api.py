@@ -183,7 +183,7 @@ class TestAnalyzeEndpoint:
         assert response.status_code == 200
         data = response.json()
         assert data["root_cause"] == "Maven dependency resolution timed out"
-        assert data["confidence"] == 0.92
+        assert data["confidence"] == pytest.approx(0.92)
         assert data["tier"] == "tier1"
 
     def test_analyze_empty_log_rejected(self, client, mock_app_state):
@@ -227,7 +227,7 @@ class TestStatsEndpoint:
         data = response.json()
         assert "uptime_seconds" in data
         assert data["total_patterns"] == 25
-        assert data["pattern_hit_rate"] == 0.65
+        assert data["pattern_hit_rate"] == pytest.approx(0.65)
 
 
 class TestPatternsEndpoints:

@@ -136,7 +136,7 @@ class TestPatternMatching:
         result = matcher.match(entry)
         assert result is not None
         assert result.pattern_name == "oom_pattern"
-        assert result.confidence == 0.95
+        assert result.confidence == pytest.approx(0.95)
         assert result.severity == "critical"
         assert "memory" in result.root_cause.lower()
 
@@ -146,7 +146,7 @@ class TestPatternMatching:
         result = matcher.match(entry)
         assert result is not None
         assert result.pattern_name == "timeout_pattern"
-        assert result.confidence == 0.85
+        assert result.confidence == pytest.approx(0.85)
 
     def test_matches_cve_pattern(self, matcher, make_log_entry):
         """Should match CVE identifiers."""

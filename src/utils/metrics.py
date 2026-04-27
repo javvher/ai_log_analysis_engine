@@ -191,6 +191,12 @@ ALERT_PROCESSING_DURATION = Histogram(
     buckets=[0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5],
 )
 
+ALERT_FAILURES = Counter(
+    "ai_analyzer_alert_failures_total",
+    "Total alerts that failed to be delivered",
+    ["channel"],  # grafana, gitlab, elasticsearch
+)
+
 # =============================================================================
 # Security Analysis Metrics
 # =============================================================================

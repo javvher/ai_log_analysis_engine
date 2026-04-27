@@ -53,7 +53,7 @@ qdrant:
 
 ollama:
   base_url: "http://ollama:11434"
-  model: "mistral:7b"
+  model: "llama3.1:8b"
   timeout: 60
   max_retries: 2
   options:

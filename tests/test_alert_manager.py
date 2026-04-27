@@ -139,7 +139,7 @@ class TestDeduplication:
         """Identical alerts within the dedup window should be suppressed."""
         result = make_analysis_result(root_cause="Same root cause")
 
-        with patch.object(alert_manager, "_send_to_channel", new_callable=AsyncMock) as mock_send:
+        with patch.object(alert_manager, "_send_to_channel", new_callable=AsyncMock) as _mock_send:
             # First alert should go through
             alert1 = await alert_manager.process_analysis_result(result)
             assert alert1 is not None

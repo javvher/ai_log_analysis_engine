@@ -787,7 +787,7 @@ class TrafficGenerator:
 
     def print_summary(self, total_iterations: int) -> None:
         print(f"\n{'='*60}")
-        print(f"  TRAFFIC GENERATION SUMMARY")
+        print("  TRAFFIC GENERATION SUMMARY")
         print(f"{'='*60}")
         print(f"  Total iterations:   {total_iterations}")
         print(f"  Analyze OK/Fail:    {self.stats['analyze_ok']}/{self.stats['analyze_fail']}")
@@ -798,7 +798,7 @@ class TrafficGenerator:
         print(f"  Stats fetched:      {self.stats['stats_ok']}")
         total_ok = sum(v for k, v in self.stats.items() if k.endswith("_ok"))
         total_fail = sum(v for k, v in self.stats.items() if k.endswith("_fail"))
-        print(f"  ---")
+        print("  ---")
         print(f"  Total OK:           {total_ok}")
         print(f"  Total Fail:         {total_fail}")
         print(f"{'='*60}")
@@ -836,7 +836,7 @@ def main() -> None:
 
     iterations = None if args.forever else args.iterations
 
-    print(f"AI Log Analyzer — Grafana Traffic Generator")
+    print("AI Log Analyzer — Grafana Traffic Generator")
     print(f"{'='*60}")
     print(f"  Target:      {args.base_url}")
     print(f"  Iterations:  {'infinite (Ctrl+C to stop)' if args.forever else args.iterations}")
@@ -856,7 +856,7 @@ def main() -> None:
         print(f"  Service is {body.get('status', 'unknown')} (v{body.get('version', '?')})")
     except Exception as e:
         print(f"  WARNING: Cannot reach {args.base_url}/health — {e}")
-        print(f"  Will proceed anyway (requests may fail).\n")
+        print("  Will proceed anyway (requests may fail).\n")
 
     print("\nStarting traffic generation...\n")
     gen.run(iterations)

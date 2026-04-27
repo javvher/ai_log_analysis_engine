@@ -202,7 +202,7 @@ class RAGEngine:
             },
         )
 
-    async def _get_http_client(self) -> httpx.AsyncClient:
+    def _get_http_client(self) -> httpx.AsyncClient:
         """Get or create the async HTTP client."""
         if self._http_client is None or self._http_client.is_closed:
             self._http_client = httpx.AsyncClient(
@@ -410,7 +410,7 @@ class RAGEngine:
         )
 
         # Send to Ollama
-        client = await self._get_http_client()
+        client = self._get_http_client()
 
         request_body = {
             "model": self._model,
@@ -583,7 +583,7 @@ class RAGEngine:
     async def health_check(self) -> bool:
         """Check if Ollama is reachable and the model is loaded."""
         try:
-            client = await self._get_http_client()
+            client = self._get_http_client()
             response = await client.get("/api/tags", timeout=10.0)
             if response.status_code == 200:
                 models = response.json().get("models", [])
