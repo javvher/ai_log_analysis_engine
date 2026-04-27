@@ -691,20 +691,20 @@ class SecurityAnalyzer:
                 extra={"content_length": len(content), "content_preview": content[:300]},
             )
 
-            # --- Debug: print raw LLM content for troubleshooting ---
-            print(f"\n    [DEBUG] LLM response length: {len(content)} chars")
-            print(f"    [DEBUG] LLM response preview: {content[:500]}")
+            # Debug logging (enable with LOG_LEVEL=DEBUG instead of stdout prints).
             if len(content) > 500:
-                print(f"    [DEBUG] LLM response tail:    ...{content[-200:]}")
+                logger.debug(
+                    "LLM response tail",
+                    extra={"content_tail": content[-200:]},
+                )
 
             # Parse LLM JSON response
             llm_data = self._parse_llm_json(content)
             if not llm_data:
                 logger.warning(
                     "Failed to parse LLM response as JSON, using raw content as analysis",
-                    extra={"content_preview": content[:500]},
+                    extra={"content_preview": content[:500], "full_content_length": len(content)},
                 )
-                print(f"    [DEBUG] FULL LLM response:\n{content}")
                 # Still use the LLM text — attach it as llm_analysis on the static result
                 return SecurityAnalysisResult(
                     scan_type=static_result.scan_type,

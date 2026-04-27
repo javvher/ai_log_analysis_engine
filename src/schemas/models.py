@@ -7,11 +7,16 @@ and storage are defined here for type safety and validation.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
+
+
+def _utcnow() -> datetime:
+    """Return a timezone-aware current UTC datetime (replaces deprecated datetime.utcnow())."""
+    return datetime.now(timezone.utc)
 
 
 # =============================================================================
@@ -67,7 +72,7 @@ class ScanType(str, Enum):
 class LogEntry(BaseModel):
     """A single log entry from Elasticsearch."""
     id: str = Field(default="", description="Elasticsearch document ID")
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=_utcnow)
     message: str = Field(..., description="Log message content")
     level: str = Field(default="INFO", description="Log level")
     source: str = Field(default="unknown", description="Log source/index")
@@ -80,8 +85,9 @@ class LogEntry(BaseModel):
     container_name: str | None = Field(default=None, description="Docker container name")
     metadata: dict[str, Any] = Field(default_factory=dict)
 
-    class Config:
-        json_encoders = {datetime: lambda v: v.isoformat()}
+    @field_serializer("timestamp")
+    def _ser_timestamp(self, value: datetime) -> str:
+        return value.isoformat()
 
 
 class LogBatch(BaseModel):
@@ -136,7 +142,7 @@ class LLMResponse(BaseModel):
 class AnalysisResult(BaseModel):
     """Complete analysis result combining all tiers."""
     id: str = Field(default="", description="Unique analysis ID")
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=_utcnow)
     tier: AnalysisTier
     status: AnalysisStatus
     log_entry: LogEntry
@@ -153,8 +159,9 @@ class AnalysisResult(BaseModel):
     processing_time_ms: float = 0.0
     related_components: list[str] = Field(default_factory=list)
 
-    class Config:
-        json_encoders = {datetime: lambda v: v.isoformat()}
+    @field_serializer("timestamp")
+    def _ser_timestamp(self, value: datetime) -> str:
+        return value.isoformat()
 
 
 # =============================================================================
@@ -163,7 +170,7 @@ class AnalysisResult(BaseModel):
 class Alert(BaseModel):
     """An alert generated from analysis."""
     id: str = Field(default="")
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=_utcnow)
     severity: Severity
     title: str
     description: str
@@ -180,8 +187,9 @@ class Alert(BaseModel):
     deduplicated: bool = False
     fingerprint: str = Field(default="", description="Dedup fingerprint hash")
 
-    class Config:
-        json_encoders = {datetime: lambda v: v.isoformat()}
+    @field_serializer("timestamp")
+    def _ser_timestamp(self, value: datetime) -> str:
+        return value.isoformat()
 
 
 # =============================================================================
@@ -207,7 +215,7 @@ class SecurityScanResult(BaseModel):
     """Results from a security scan."""
     scan_type: ScanType
     target: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=_utcnow)
     vulnerabilities: list[Vulnerability] = Field(default_factory=list)
     summary: dict[str, int] = Field(default_factory=dict)
     quality_gate_passed: bool | None = None

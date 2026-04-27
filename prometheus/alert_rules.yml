@@ -37,7 +37,7 @@ groups:
       - alert: AIAnalyzerTier1LatencyHigh
         expr: |
           histogram_quantile(0.95,
-            sum(rate(ai_analyzer_analysis_duration_seconds_bucket{tier="tier1"}[5m])) by (le)
+            sum(rate(ai_analyzer_analysis_duration_seconds_bucket{tier="tier1_pattern"}[5m])) by (le)
           ) > 0.05
         for: 10m
         labels:
@@ -51,7 +51,7 @@ groups:
       - alert: AIAnalyzerTier2LatencyHigh
         expr: |
           histogram_quantile(0.95,
-            sum(rate(ai_analyzer_analysis_duration_seconds_bucket{tier="tier2"}[5m])) by (le)
+            sum(rate(ai_analyzer_analysis_duration_seconds_bucket{tier="tier2_rag_llm"}[5m])) by (le)
           ) > 10
         for: 5m
         labels:
@@ -79,7 +79,7 @@ groups:
     rules:
       # LLM circuit breaker is open
       - alert: AIAnalyzerLLMCircuitOpen
-        expr: ai_analyzer_circuit_breaker_state{component="ollama"} == 2
+        expr: ai_analyzer_circuit_breaker_state{service="ollama"} == 1
         for: 1m
         labels:
           severity: critical

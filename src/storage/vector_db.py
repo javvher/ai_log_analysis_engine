@@ -10,6 +10,7 @@ Handles:
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from datetime import datetime, timezone
@@ -87,8 +88,8 @@ class VectorDBClient:
     async def health_check(self) -> bool:
         """Check Qdrant service health."""
         try:
-            # Qdrant client is synchronous; run in executor if needed
-            collections = self._client.get_collections()
+            # Qdrant client is synchronous; run in executor to avoid blocking the event loop
+            collections = await asyncio.to_thread(self._client.get_collections)
             healthy = any(
                 c.name == self._collection_name for c in collections.collections
             )
@@ -110,7 +111,7 @@ class VectorDBClient:
     async def _ensure_collection(self) -> None:
         """Create the collection with HNSW indexing if it doesn't exist."""
         try:
-            collections = self._client.get_collections()
+            collections = await asyncio.to_thread(self._client.get_collections)
             exists = any(
                 c.name == self._collection_name for c in collections.collections
             )
@@ -124,7 +125,8 @@ class VectorDBClient:
                 }
                 distance = distance_map.get(self._distance, qmodels.Distance.COSINE)
 
-                self._client.create_collection(
+                await asyncio.to_thread(
+                    self._client.create_collection,
                     collection_name=self._collection_name,
                     vectors_config=qmodels.VectorParams(
                         size=self._vector_size,
@@ -151,7 +153,8 @@ class VectorDBClient:
                     ("timestamp", qmodels.PayloadSchemaType.DATETIME),
                     ("pipeline_id", qmodels.PayloadSchemaType.KEYWORD),
                 ]:
-                    self._client.create_payload_index(
+                    await asyncio.to_thread(
+                        self._client.create_payload_index,
                         collection_name=self._collection_name,
                         field_name=field_name,
                         field_schema=field_type,
@@ -181,7 +184,9 @@ class VectorDBClient:
     async def _update_size_metric(self) -> None:
         """Update the vector DB size Prometheus metric."""
         try:
-            info = self._client.get_collection(self._collection_name)
+            info = await asyncio.to_thread(
+                self._client.get_collection, self._collection_name
+            )
             size = info.points_count or 0
             VECTOR_DB_SIZE.labels(collection=self._collection_name).set(size)
         except Exception:
@@ -224,7 +229,8 @@ class VectorDBClient:
 
         with VECTOR_SEARCH_DURATION.time():
             try:
-                results = self._client.query_points(
+                results = await asyncio.to_thread(
+                    self._client.query_points,
                     collection_name=self._collection_name,
                     query=vector,
                     query_filter=query_filter,
@@ -311,7 +317,8 @@ class VectorDBClient:
             payload["timestamp"] = payload["timestamp"].isoformat()
 
         with VECTOR_UPSERT_DURATION.time():
-            self._client.upsert(
+            await asyncio.to_thread(
+                self._client.upsert,
                 collection_name=self._collection_name,
                 points=[
                     qmodels.PointStruct(
@@ -361,7 +368,8 @@ class VectorDBClient:
             for i in range(0, len(points), chunk_size):
                 chunk = points[i : i + chunk_size]
                 with VECTOR_UPSERT_DURATION.time():
-                    self._client.upsert(
+                    await asyncio.to_thread(
+                        self._client.upsert,
                         collection_name=self._collection_name,
                         points=chunk,
                     )
@@ -384,7 +392,9 @@ class VectorDBClient:
     async def get_collection_size(self) -> int:
         """Get the number of points/vectors in the collection."""
         try:
-            info = self._client.get_collection(self._collection_name)
+            info = await asyncio.to_thread(
+                self._client.get_collection, self._collection_name
+            )
             return info.points_count or 0
         except Exception:
             return 0
@@ -392,7 +402,9 @@ class VectorDBClient:
     async def get_collection_info(self) -> dict[str, Any]:
         """Get detailed collection information."""
         try:
-            info = self._client.get_collection(self._collection_name)
+            info = await asyncio.to_thread(
+                self._client.get_collection, self._collection_name
+            )
             return {
                 "name": self._collection_name,
                 "points_count": info.points_count,

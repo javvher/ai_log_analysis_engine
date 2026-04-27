@@ -67,7 +67,7 @@ ENV PYTHONPATH=/app \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     CONFIG_PATH=/app/config/config.yaml \
-    TRANSFORMERS_CACHE=/app/cache \
+    HF_HOME=/app/cache \
     SENTENCE_TRANSFORMERS_HOME=/app/cache
 
 # Expose the FastAPI port

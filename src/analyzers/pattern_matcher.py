@@ -192,60 +192,64 @@ class PatternMatcher:
         start_time = time.perf_counter()
         self._total_attempts += 1
 
-        with self._lock:
-            for category, patterns in self._patterns.items():
-                for pattern in patterns:
-                    if pattern.confidence < self._confidence_threshold:
-                        continue
+        # Snapshot the patterns dict for lock-free iteration.
+        # Writers (learn_pattern / reload) atomically replace category lists,
+        # so reading a local reference is safe in CPython.
+        patterns_snapshot = self._patterns
 
-                    match_result = pattern.regex.search(log_text)
-                    if match_result:
-                        pattern.hit_count += 1
-                        self._total_hits += 1
+        for category, patterns in patterns_snapshot.items():
+            for pattern in patterns:
+                if pattern.confidence < self._confidence_threshold:
+                    continue
 
-                        # Update metrics
-                        PATTERN_MATCHES.labels(
-                            category=category,
-                            pattern_name=pattern.name,
-                        ).inc()
-                        self._update_hit_rate()
+                match_result = pattern.regex.search(log_text)
+                if match_result:
+                    pattern.hit_count += 1
+                    self._total_hits += 1
 
-                        elapsed_ms = (time.perf_counter() - start_time) * 1000
+                    # Update metrics
+                    PATTERN_MATCHES.labels(
+                        category=category,
+                        pattern_name=pattern.name,
+                    ).inc()
+                    self._update_hit_rate()
 
-                        # Map severity string to enum
-                        try:
-                            severity = Severity(pattern.severity.lower())
-                        except ValueError:
-                            severity = Severity.MEDIUM
+                    elapsed_ms = (time.perf_counter() - start_time) * 1000
 
-                        logger.debug(
-                            "Pattern match found",
-                            extra={
-                                "pattern": pattern.name,
-                                "category": category,
-                                "confidence": pattern.confidence,
-                                "elapsed_ms": round(elapsed_ms, 2),
-                            },
-                        )
+                    # Map severity string to enum
+                    try:
+                        severity = Severity(pattern.severity.lower())
+                    except ValueError:
+                        severity = Severity.MEDIUM
 
-                        ANALYSIS_REQUESTS.labels(
-                            tier="tier1_pattern",
-                            status="success",
-                            severity=severity.value,
-                        ).inc()
+                    logger.debug(
+                        "Pattern match found",
+                        extra={
+                            "pattern": pattern.name,
+                            "category": category,
+                            "confidence": pattern.confidence,
+                            "elapsed_ms": round(elapsed_ms, 2),
+                        },
+                    )
 
-                        return PatternMatch(
-                            pattern_name=pattern.name,
-                            category=category,
-                            root_cause=pattern.root_cause,
-                            solution=pattern.solution,
-                            prevention=pattern.prevention,
-                            confidence=pattern.confidence,
-                            severity=severity,
-                            estimated_fix_time=pattern.estimated_fix_time,
-                            tags=pattern.tags,
-                            matched_text=match_result.group(0)[:500],
-                        )
+                    ANALYSIS_REQUESTS.labels(
+                        tier="tier1_pattern",
+                        status="success",
+                        severity=severity.value,
+                    ).inc()
+
+                    return PatternMatch(
+                        pattern_name=pattern.name,
+                        category=category,
+                        root_cause=pattern.root_cause,
+                        solution=pattern.solution,
+                        prevention=pattern.prevention,
+                        confidence=pattern.confidence,
+                        severity=severity,
+                        estimated_fix_time=pattern.estimated_fix_time,
+                        tags=pattern.tags,
+                        matched_text=match_result.group(0)[:500],
+                    )
 
         # No match found
         self._update_hit_rate()
@@ -277,33 +281,35 @@ class PatternMatcher:
         """
         matches: list[PatternMatch] = []
 
-        with self._lock:
-            for category, patterns in self._patterns.items():
-                for pattern in patterns:
-                    if pattern.confidence < self._confidence_threshold:
-                        continue
+        # Lock-free snapshot read (see match() for rationale).
+        patterns_snapshot = self._patterns
 
-                    match_result = pattern.regex.search(log_text)
-                    if match_result:
-                        try:
-                            severity = Severity(pattern.severity.lower())
-                        except ValueError:
-                            severity = Severity.MEDIUM
+        for category, patterns in patterns_snapshot.items():
+            for pattern in patterns:
+                if pattern.confidence < self._confidence_threshold:
+                    continue
 
-                        matches.append(
-                            PatternMatch(
-                                pattern_name=pattern.name,
-                                category=category,
-                                root_cause=pattern.root_cause,
-                                solution=pattern.solution,
-                                prevention=pattern.prevention,
-                                confidence=pattern.confidence,
-                                severity=severity,
-                                estimated_fix_time=pattern.estimated_fix_time,
-                                tags=pattern.tags,
-                                matched_text=match_result.group(0)[:500],
-                            )
+                match_result = pattern.regex.search(log_text)
+                if match_result:
+                    try:
+                        severity = Severity(pattern.severity.lower())
+                    except ValueError:
+                        severity = Severity.MEDIUM
+
+                    matches.append(
+                        PatternMatch(
+                            pattern_name=pattern.name,
+                            category=category,
+                            root_cause=pattern.root_cause,
+                            solution=pattern.solution,
+                            prevention=pattern.prevention,
+                            confidence=pattern.confidence,
+                            severity=severity,
+                            estimated_fix_time=pattern.estimated_fix_time,
+                            tags=pattern.tags,
+                            matched_text=match_result.group(0)[:500],
                         )
+                    )
 
         # Sort by confidence (highest first)
         matches.sort(key=lambda m: m.confidence, reverse=True)

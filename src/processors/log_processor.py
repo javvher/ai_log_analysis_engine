@@ -13,6 +13,7 @@ import hashlib
 import re
 import time
 import uuid
+from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Any
 
@@ -97,12 +98,16 @@ class LogProcessor:
         for pattern in secret_patterns:
             try:
                 self._secret_regexes.append(re.compile(pattern, re.IGNORECASE))
-            except re.error:
-                pass
+            except re.error as exc:
+                logger.warning(
+                    "Invalid secret-sanitization regex; skipping",
+                    extra={"pattern": pattern, "error": str(exc)},
+                )
 
         # Processing state
         self._running = False
-        self._processed_ids: set[str] = set()  # Dedup within session
+        # FIFO-bounded dedup cache (OrderedDict acts as an ordered set here).
+        self._processed_ids: OrderedDict[str, None] = OrderedDict()
         self._max_dedup_cache = 50000
 
         # Anomaly detection: track error rates for statistical analysis
@@ -415,15 +420,14 @@ class LogProcessor:
             ).hexdigest()
 
             if entry_key not in self._processed_ids:
-                self._processed_ids.add(entry_key)
+                self._processed_ids[entry_key] = None
                 unique.append(entry)
 
-        # Prevent unbounded memory growth
-        if len(self._processed_ids) > self._max_dedup_cache:
-            # Keep only the most recent half
-            to_remove = len(self._processed_ids) - self._max_dedup_cache // 2
-            for _ in range(to_remove):
-                self._processed_ids.pop()
+        # Prevent unbounded memory growth (FIFO eviction of oldest keys).
+        overflow = len(self._processed_ids) - self._max_dedup_cache
+        if overflow > 0:
+            for _ in range(overflow):
+                self._processed_ids.popitem(last=False)
 
         return unique
 

@@ -48,12 +48,27 @@ class ElasticsearchClient:
         hosts = os.environ.get("ES_HOSTS", ",".join(config.get("hosts", ["http://elasticsearch:9200"])))
         host_list = [h.strip() for h in hosts.split(",")]
 
+        # Require ES_PASSWORD to be explicitly set. Fail fast rather than
+        # silently falling back to a well-known default credential.
+        es_username = os.environ.get("ES_USERNAME", "elastic")
+        es_password = os.environ.get("ES_PASSWORD")
+        if not es_password:
+            # Allow only for explicit, non-production local development.
+            if os.environ.get("ES_ALLOW_INSECURE_DEFAULT") == "1":
+                logger.warning(
+                    "ES_PASSWORD not set; using insecure default 'changeme' "
+                    "because ES_ALLOW_INSECURE_DEFAULT=1. DO NOT use in production."
+                )
+                es_password = "changeme"
+            else:
+                raise RuntimeError(
+                    "ES_PASSWORD environment variable is required. "
+                    "Set ES_ALLOW_INSECURE_DEFAULT=1 to bypass for local development only."
+                )
+
         self._client = AsyncElasticsearch(
             hosts=host_list,
-            basic_auth=(
-                os.environ.get("ES_USERNAME", "elastic"),
-                os.environ.get("ES_PASSWORD", "changeme"),
-            ),
+            basic_auth=(es_username, es_password),
             request_timeout=config.get("timeout", 30),
             max_retries=config.get("max_retries", 3),
             retry_on_timeout=config.get("retry_on_timeout", True),

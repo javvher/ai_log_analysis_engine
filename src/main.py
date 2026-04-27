@@ -297,13 +297,34 @@ app = FastAPI(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-# CORS middleware
+# CORS middleware — configurable allowlist (no wildcard in production)
+# Provide comma-separated origins via ALLOWED_ORIGINS env var or the
+# `security.allowed_origins` config section.
+def _resolve_allowed_origins() -> list[str]:
+    raw = os.environ.get("ALLOWED_ORIGINS", "").strip()
+    if raw:
+        return [o.strip() for o in raw.split(",") if o.strip()]
+    return []
+
+
+_allowed_origins = _resolve_allowed_origins()
+_allow_credentials = bool(_allowed_origins)
+# Fallback for local dev only: explicit localhost origins (never "*" with credentials)
+if not _allowed_origins:
+    _allowed_origins = [
+        "http://localhost:3000",
+        "http://localhost:8000",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:8000",
+    ]
+    _allow_credentials = False
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_allowed_origins,
+    allow_credentials=_allow_credentials,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
 )
 
 # Prometheus instrumentation (auto-instruments HTTP metrics)
@@ -573,18 +594,18 @@ async def download_security_report(
             project_name=body.project_name,
             pipeline_id=body.pipeline_id,
         )
-    except ImportError:
+    except ImportError as exc:
         raise HTTPException(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,
             detail="PDF generation requires weasyprint and jinja2. "
                    "Install with: pip install weasyprint jinja2",
-        )
+        ) from exc
     except Exception as exc:
         logger.error("PDF generation failed", extra={"error": str(exc)})
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="PDF generation failed",
-        )
+        ) from exc
 
     filename = f"security_report_{body.pipeline_id}.pdf"
     return Response(
@@ -614,9 +635,11 @@ async def analyze_batch(request: Request, logs: list[AnalyzeRequest]) -> JSONRes
             detail="Maximum 50 entries per batch",
         )
 
-    results: list[dict[str, Any]] = []
+    # Bounded concurrency to protect Ollama / Qdrant from overload while
+    # still keeping total batch latency close to the slowest single entry.
+    semaphore = asyncio.Semaphore(5)
 
-    for log_req in logs:
+    async def _analyze_one(log_req: AnalyzeRequest) -> dict[str, Any] | None:
         log_entry = LogEntry(
             id=str(uuid.uuid4()),
             timestamp=datetime.now(timezone.utc),
@@ -628,28 +651,38 @@ async def analyze_batch(request: Request, logs: list[AnalyzeRequest]) -> JSONRes
             stage=log_req.stage,
             project=log_req.project,
         )
-
-        result = await app_state.log_processor.analyze_single(
-            log_entry=log_entry,
-            force_tier2=log_req.force_tier2,
-        )
-
-        if result:
-            results.append(
-                AnalyzeResponse(
-                    analysis_id=result.id,
-                    tier=result.tier,
-                    status=result.status,
-                    root_cause=result.root_cause,
-                    solution=result.solution,
-                    prevention=result.prevention,
-                    confidence=result.confidence,
-                    severity=result.severity,
-                    processing_time_ms=result.processing_time_ms,
-                    similar_cases_count=len(result.similar_cases),
-                    pattern_name=result.pattern_name,
-                ).model_dump(mode="json")
+        async with semaphore:
+            result = await app_state.log_processor.analyze_single(
+                log_entry=log_entry,
+                force_tier2=log_req.force_tier2,
             )
+        if not result:
+            return None
+        return AnalyzeResponse(
+            analysis_id=result.id,
+            tier=result.tier,
+            status=result.status,
+            root_cause=result.root_cause,
+            solution=result.solution,
+            prevention=result.prevention,
+            confidence=result.confidence,
+            severity=result.severity,
+            processing_time_ms=result.processing_time_ms,
+            similar_cases_count=len(result.similar_cases),
+            pattern_name=result.pattern_name,
+        ).model_dump(mode="json")
+
+    gathered = await asyncio.gather(
+        *(_analyze_one(lr) for lr in logs),
+        return_exceptions=True,
+    )
+    results: list[dict[str, Any]] = []
+    for item in gathered:
+        if isinstance(item, Exception):
+            logger.error("Batch analysis item failed", extra={"error": str(item)})
+            continue
+        if item is not None:
+            results.append(item)
 
     return JSONResponse(content={"results": results, "total": len(results)})
 
@@ -744,11 +777,18 @@ async def _process_pipeline_webhook(
     project_id: int,
     project_name: str,
 ) -> None:
-    """Background task: fetch logs, run analysis, check security artifacts."""
-    gl = app_state.gitlab_client
-    failed_builds = [b for b in payload.builds if b.status == "failed"]
+    """Background task: fetch logs, run analysis, check security artifacts.
 
-    for build in failed_builds[:5]:  # Limit to 5 failed jobs
+    Failed builds are processed concurrently (bounded to 5) to keep webhook
+    turnaround well below GitLab's timeout window.
+    """
+    gl = app_state.gitlab_client
+    failed_builds = [b for b in payload.builds if b.status == "failed"][:5]
+
+    if not failed_builds:
+        return
+
+    async def _process_build(build: Any) -> None:
         # -----------------------------------------------------------------
         # Step 1: Fetch the real job log from GitLab API
         # -----------------------------------------------------------------
@@ -830,6 +870,18 @@ async def _process_pipeline_webhook(
                         "Security artifact analysis failed",
                         extra={"scan_type": scan_type, "error": str(exc)},
                     )
+
+    # Run all failed-build analyses concurrently; capture per-task errors.
+    results = await asyncio.gather(
+        *(_process_build(b) for b in failed_builds),
+        return_exceptions=True,
+    )
+    for build, res in zip(failed_builds, results):
+        if isinstance(res, Exception):
+            logger.error(
+                "Webhook build processing failed",
+                extra={"job": build.name, "error": str(res)},
+            )
 
 
 # =============================================================================
