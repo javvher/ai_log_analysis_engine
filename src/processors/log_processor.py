@@ -494,7 +494,12 @@ class LogProcessor:
         return Severity.LOW
 
     async def _store_for_search(self, result: AnalysisResult) -> None:
-        """Store a Tier 1 result in the vector DB for similarity search."""
+        """Store a Tier 1 result in the vector DB for similarity search.
+
+        Uses a deterministic UUID derived from the log message so repeated
+        occurrences of the same error overwrite (deduplicate) the existing
+        point instead of inserting near-identical duplicates.
+        """
         try:
             embedding = self._embeddings.generate(result.log_entry.message)
             payload = {
@@ -510,10 +515,12 @@ class LogProcessor:
                 "pattern_name": result.pattern_name or "",
                 "tier": result.tier.value,
             }
+            # Content-addressed point ID: same message -> same UUID -> dedup on upsert.
+            point_id = str(uuid.uuid5(uuid.NAMESPACE_OID, result.log_entry.message))
             await self._vector_db.upsert(
                 vector=embedding,
                 payload=payload,
-                point_id=result.id,
+                point_id=point_id,
             )
         except Exception as exc:
             logger.debug(

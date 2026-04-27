@@ -534,7 +534,12 @@ class RAGEngine:
     async def _store_result(
         self, result: AnalysisResult, embedding: list[float]
     ) -> None:
-        """Store analysis result in vector DB for future similarity search."""
+        """Store analysis result in vector DB for future similarity search.
+
+        Uses a deterministic UUID derived from the log message so repeated
+        occurrences of the same error overwrite (deduplicate) the existing
+        point instead of inserting near-identical duplicates.
+        """
         if result.status == AnalysisStatus.FAILED and result.confidence < 0.3:
             return  # Don't store low-quality results
 
@@ -554,15 +559,17 @@ class RAGEngine:
                 "tier": result.tier.value,
             }
 
+            # Content-addressed point ID: same message -> same UUID -> dedup on upsert.
+            point_id = str(uuid.uuid5(uuid.NAMESPACE_OID, result.log_entry.message))
             await self._vector_db.upsert(
                 vector=embedding,
                 payload=payload,
-                point_id=result.id,
+                point_id=point_id,
             )
 
             logger.debug(
                 "Analysis result stored in vector DB",
-                extra={"result_id": result.id},
+                extra={"result_id": result.id, "point_id": point_id},
             )
         except Exception as exc:
             logger.error(
