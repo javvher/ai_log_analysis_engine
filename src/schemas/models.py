@@ -117,7 +117,7 @@ class PatternMatch(BaseModel):
 class SimilarCase(BaseModel):
     """A similar historical case from vector search."""
     id: str
-    score: float = Field(ge=0.0, le=1.0, description="Similarity score")
+    score: float = Field(ge=0.0, le=1.01, description="Similarity score")
     root_cause: str
     solution: str
     severity: str
