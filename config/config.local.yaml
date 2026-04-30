@@ -85,7 +85,7 @@ analysis:
     max_similar_cases: 5
   self_learning:
     enabled: true
-    min_confidence_to_learn: 0.85
+    min_confidence_to_learn: 0.8
     pattern_review_days: 90
     max_auto_patterns_per_category: 50
 
