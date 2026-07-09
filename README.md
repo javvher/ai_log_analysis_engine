@@ -1,4 +1,4 @@
-# AI Log Analyzer — Production-Grade Observability Platform
+# AI Log Analyzer — Observability Platform
 
 An AI-powered, fully local observability platform for CI/CD pipeline analysis in containerized environments. Integrates with GitLab CI/CD, ELK Stack, Prometheus, Grafana, and Ollama to provide intelligent root-cause analysis, self-learning pattern detection, and automated alerting.
 
